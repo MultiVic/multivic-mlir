@@ -126,3 +126,17 @@ macro(mvm_llvm_set_bundled_cmake_options)
   message(VERBOSE "Building LLVM Targets: ${LLVM_TARGETS_TO_BUILD}")
   message(VERBOSE "Building LLVM Projects: ${LLVM_ENABLE_PROJECTS}")
 endmacro()
+
+# mvm_llvm_add_external_project(name location)
+# Adds a project as if by appending to the LLVM_EXTERNAL_PROJECTS CMake
+# variable. This is done by setting the same top-level variables that the LLVM
+# machinery is expected to export and including the sub directory explicitly.
+# The project binary dir will be llvm-external-projects/${name}
+# Call this after appropriate LLVM/MLIR packages have been loaded.
+function(mvm_llvm_add_external_project name location)
+  message(STATUS "Adding LLVM external project ${name} -> ${location}")
+  if(NOT EXISTS "${location}/CMakeLists.txt")
+    message(FATAL_ERROR "External project location ${location} is not valid")
+  endif()
+  add_subdirectory(${location} "llvm-external-projects/${name}" EXCLUDE_FROM_ALL)
+endfunction()
