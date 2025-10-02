@@ -20,7 +20,6 @@ list(APPEND CMAKE_MODULE_PATH
 
 include(mvm_llvm)
 
-
 # Add LLVM
 mvm_llvm_configure_bundled()
 
@@ -31,25 +30,31 @@ message(STATUS "Configuring third_party/stablehlo")
 list(APPEND CMAKE_MESSAGE_INDENT "  ")
 mvm_llvm_add_external_project(stablehlo ${CMAKE_CURRENT_SOURCE_DIR}/third_party/stablehlo)
 list(POP_BACK CMAKE_MESSAGE_INDENT)
-list(APPEND MVM_COMPILER_TABLEGEN_INCLUDE_DIRS "${MVM_SOURCE_DIR}/third_party/stablehlo")
-
-message("TableGen ${MVM_COMPILER_TABLEGEN_INCLUDE_DIRS}")
 
 # Add a simple target that depends on LLVM to trigger compilation
 add_executable(mvm_compile src/main.cpp)
+add_dependencies(mvm_compile PassesIncGen StablehloLinalgTransformsPassIncGen)
 target_link_libraries(mvm_compile PRIVATE 
   StablehloOps
   StablehloRegister
-  StablehloTransforms
-  MLIRDialectLinalg
-  MLIRDialectFunc
+  StablehloLinalgTransforms
+  MLIRLinalgDialect
+  MLIRFuncDialect
   MLIRParser
   MLIRPass
   MLIRIR
   LLVMCore
+  LLVMOption
   LLVMSupport
 )
+
 target_include_directories(mvm_compile PRIVATE 
   ${LLVM_INCLUDE_DIRS}
   ${MLIR_INCLUDE_DIRS}
 )
+
+set(NO_RTTI "-fno-rtti")
+add_definitions(${NO_RTTI})
+
+message("LLVM Include dirs: ${LLVM_INCLUDE_DIRS}")
+message("MLIR Include dirs: ${MLIR_INCLUDE_DIRS}")

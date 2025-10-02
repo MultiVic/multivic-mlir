@@ -4,9 +4,9 @@
 #include "mlir/IR/MLIRContext.h"
 #include "mlir/Parser/Parser.h"
 #include "mlir/Pass/PassManager.h"
+#include "stablehlo/conversions/linalg/transforms/Passes.h"
 #include "stablehlo/dialect/Register.h"
 #include "stablehlo/dialect/StablehloOps.h"
-#include "stablehlo/transforms/Passes.h"
 #include "llvm/Support/CommandLine.h"
 #include "llvm/Support/raw_ostream.h"
 
@@ -19,9 +19,11 @@ int main(int argc, char **argv)
 
     // Set up the MLIR context and register the necessary dialects
     mlir::MLIRContext context;
+    mlir::DialectRegistry registry;
     context.loadDialect<mlir::func::FuncDialect>();
     context.loadDialect<mlir::linalg::LinalgDialect>();
-    stablehlo::registerAllDialects(context);
+    mlir::stablehlo::registerAllDialects(registry);
+    context.appendDialectRegistry(registry);
 
     // Parse the input file
     mlir::OwningOpRef<mlir::ModuleOp> module = mlir::parseSourceFile<mlir::ModuleOp>(inputFilename, &context);
@@ -36,7 +38,7 @@ int main(int argc, char **argv)
     mlir::PassManager pm(&context);
 
     // Add the stablehlo-legalize-to-linalg pass
-    pm.addNestedPass<mlir::func::FuncOp>(stablehlo::createLegalizeStablehloToLinalgPass());
+    pm.addNestedPass<mlir::func::FuncOp>(mlir::stablehlo::createStablehloLegalizeToLinalgPass());
 
     // Apply the pass
     if (mlir::failed(pm.run(*module)))
