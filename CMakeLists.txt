@@ -24,16 +24,18 @@ include(mvm_llvm)
 mvm_llvm_configure_bundled()
 
 # Add external projects
-set(MVM_COMPILER_TABLEGEN_INCLUDE_DIRS)
-
 message(STATUS "Configuring third_party/stablehlo")
 list(APPEND CMAKE_MESSAGE_INDENT "  ")
 mvm_llvm_add_external_project(stablehlo ${CMAKE_CURRENT_SOURCE_DIR}/third_party/stablehlo)
 list(POP_BACK CMAKE_MESSAGE_INDENT)
 
-# Add a simple target that depends on LLVM to trigger compilation
+# Create the executable
 add_executable(mvm_compile src/main.cpp)
+
+# Add dependencies to trigger the tablegen generation
 add_dependencies(mvm_compile PassesIncGen StablehloLinalgTransformsPassIncGen)
+
+# Link against libraries (this also triggers compilation of these dependencies)
 target_link_libraries(mvm_compile PRIVATE 
   StablehloOps
   StablehloRegister
@@ -53,8 +55,6 @@ target_include_directories(mvm_compile PRIVATE
   ${MLIR_INCLUDE_DIRS}
 )
 
+# Deactivate RTTI for now (LLVM is built without it), if you need it, you have to change the LLVM config in mvm_llvm.cmake
 set(NO_RTTI "-fno-rtti")
 add_definitions(${NO_RTTI})
-
-message("LLVM Include dirs: ${LLVM_INCLUDE_DIRS}")
-message("MLIR Include dirs: ${MLIR_INCLUDE_DIRS}")
