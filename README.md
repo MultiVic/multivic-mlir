@@ -23,6 +23,11 @@ Current Plan:
     - Optimization Pass: stablehlo-target-independent-optimization (https://openxla.org/stablehlo/generated/stablehlo_optimization_passes?hl=en)
     - Lowering Pass: stablehlo-legalize-to-linalg (https://openxla.org/stablehlo/generated/stablehlo_linalg_passes?hl=en)
 - linalg
+    - Optimization passes:
+        - linalg-fuse-elementwise-ops: Fuse elementwise operations into their producers or consumers.
+        - linalg-tile: Break down a large operation into a loop of smaller operations. Need to provide tile sizes.
+    - Lowering pass:
+        - convert-linalg-to-vector: Rewrite linalg operations to vector operations. Data movement is converted to vector.transfer operations.
 - vector
 - Refinement to riscv_v
 - llvm
