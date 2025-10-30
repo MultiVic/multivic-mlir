@@ -20,6 +20,8 @@ cmake --build build/
 Current Plan:
 - ONNX-MLIR
 - StableHLO
+    - Optimization Pass: stablehlo-target-independent-optimization (https://openxla.org/stablehlo/generated/stablehlo_optimization_passes?hl=en)
+    - Lowering Pass: stablehlo-legalize-to-linalg (https://openxla.org/stablehlo/generated/stablehlo_linalg_passes?hl=en)
 - linalg
 - vector
 - Refinement to riscv_v
