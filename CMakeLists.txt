@@ -40,11 +40,11 @@ target_link_libraries(mvm_compile PRIVATE
   StablehloOps
   StablehloRegister
   StablehloLinalgTransforms
-  MLIRLinalgDialect
-  MLIRFuncDialect
+  MLIRRegisterAllDialects # TODO currently linking all dialects, reduce to necessary ones later
   MLIRParser
   MLIRPass
   MLIRIR
+  
   LLVMCore
   LLVMOption
   LLVMSupport

@@ -3,3 +3,6 @@ build/
 
 # IDE configuration
 .vscode/
+
+# Generated files used for debugging
+data/intermediate-results/
