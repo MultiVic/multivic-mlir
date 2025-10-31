@@ -30,7 +30,14 @@ mvm_llvm_add_external_project(stablehlo ${CMAKE_CURRENT_SOURCE_DIR}/third_party/
 list(POP_BACK CMAKE_MESSAGE_INDENT)
 
 # Create the executable
-add_executable(mvm_compile src/main.cpp)
+add_executable(mvm_compile 
+  src/main.cpp
+  src/Passes.cpp
+)
+
+target_include_directories(mvm_compile PUBLIC
+  ${CMAKE_CURRENT_SOURCE_DIR}/include
+)
 
 # Add dependencies to trigger the tablegen generation
 add_dependencies(mvm_compile PassesIncGen StablehloLinalgTransformsPassIncGen)

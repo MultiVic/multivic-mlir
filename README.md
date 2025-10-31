@@ -14,7 +14,13 @@ cmake -G Ninja -B build/
 cmake --build build/
 ```
 
-## Test
+## Use the compiler
+```bash
+./build/mvm_compile <input_file>
+```
+
+- Use the `--intermediate-ir-dir=<dir>` option to dump the IR after each pass into the specified directory. Useful to see the effect of each pass.
+- Use the `-debug-only=dialect-conversion` option to see debug output from the dialect conversion passes. Useful if a conversion fails.
 
 ## Dialects
 Current Plan:
