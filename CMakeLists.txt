@@ -1,4 +1,8 @@
-cmake_minimum_required(VERSION 3.21...3.24)
+cmake_minimum_required(VERSION 3.29)
+
+set(CMAKE_C_COMPILER clang)
+set(CMAKE_CXX_COMPILER clang++)
+set(CMAKE_LINKER_TYPE LLD)
 
 project(MVM C CXX ASM)
 
@@ -34,6 +38,8 @@ add_executable(mvm_compile
   src/main.cpp
   src/Passes.cpp
 )
+
+# set_property(TARGET mvm_compile PROPERTY LINKER_TYPE LLD)
 
 target_include_directories(mvm_compile PUBLIC
   ${CMAKE_CURRENT_SOURCE_DIR}/include

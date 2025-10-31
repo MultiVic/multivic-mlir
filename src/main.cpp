@@ -101,7 +101,7 @@ int main(int argc, char **argv)
         return 1;
     }
 
-    llvm::outs() << "Successfully applied Passes\n";
+    llvm::outs() << "Successfully applied Passes.\n";
 
     return 0;
 }
