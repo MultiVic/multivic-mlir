@@ -31,3 +31,18 @@ Current Plan:
 - vector
 - Refinement to riscv_v
 - llvm
+
+### Minimal set of dialects and passes for a end-to-end example
+- Dialects:
+    - StableHLO
+    - linalg
+    - memref
+    - scf/cf
+    - llvm
+
+- Passes:
+    - stablehlo-legalize-to-linalg
+    - convert-linalg-to-loops
+    - one-shot-bufferize (tensor -> memref)
+    - convert-scf-to-cf (scf.loop -> CFG of basic blocks and branches)
+    - (Collection of of passes to lower remaining dialects (func, cf, arith, memref) to llvm)

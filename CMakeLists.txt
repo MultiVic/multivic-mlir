@@ -41,6 +41,7 @@ target_link_libraries(mvm_compile PRIVATE
   StablehloRegister
   StablehloLinalgTransforms
   MLIRRegisterAllDialects # TODO currently linking all dialects, reduce to necessary ones later
+  MLIRRegisterAllPasses # TODO currently linking all passes, reduce to necessary ones later
   MLIRParser
   MLIRPass
   MLIRIR
