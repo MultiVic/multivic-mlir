@@ -55,15 +55,15 @@ target_link_libraries(mvm_compile PRIVATE
   StablehloOps
   StablehloRegister
   StablehloLinalgTransforms
+  
   MLIRRegisterAllDialects # TODO currently linking all dialects, reduce to necessary ones later
   MLIRRegisterAllPasses # TODO currently linking all passes, reduce to necessary ones later
   MLIRParser
   MLIRPass
   MLIRIR
-  
-  LLVMCore
-  LLVMOption
-  LLVMSupport
+  MLIRBuiltinToLLVMIRTranslation
+  MLIRLLVMToLLVMIRTranslation
+
 )
 
 target_include_directories(mvm_compile PRIVATE 
