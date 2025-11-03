@@ -6,3 +6,7 @@ build/
 
 # Generated files used for debugging
 data/intermediate-results/
+
+# Compilation results, object files, and executables
+*.o
+*.elf

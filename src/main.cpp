@@ -20,10 +20,11 @@
 #include "llvm/IR/LegacyPassManager.h"
 #include "llvm/IR/Module.h"
 #include "llvm/MC/TargetRegistry.h"
-// #include "llvm/Support/Host.h"
+#include "llvm/Support/FileSystem.h"
 #include "llvm/Support/TargetSelect.h"
 #include "llvm/Target/TargetMachine.h"
 #include "llvm/Target/TargetOptions.h"
+#include "llvm/TargetParser/Host.h"
 
 static llvm::cl::opt<std::string> inputFilename(llvm::cl::Positional, llvm::cl::desc("<input mlir file>"),
                                                 llvm::cl::Required);
@@ -128,7 +129,64 @@ int main(int argc, char **argv)
     }
 
     llvm::outs() << "Successfully generated LLVM IR module.\n";
-    llvmModule->print(llvm::outs(), nullptr);
+
+    // TODO compile for x86 host, later this should be a parameter, and RISCV support should be added
+    // Setup LLVM target machine
+    LLVMInitializeX86TargetInfo();
+    LLVMInitializeX86Target();
+    LLVMInitializeX86TargetMC();
+    LLVMInitializeX86AsmPrinter();
+    LLVMInitializeX86AsmParser();
+
+    // Get the target triple
+    std::string targetTripleStr = llvm::sys::getDefaultTargetTriple();
+    llvm::Triple targetTriple(targetTripleStr);
+    llvmModule->setTargetTriple(targetTriple);
+
+    // Lookup the target in the registry
+    std::string error;
+    auto target = llvm::TargetRegistry::lookupTarget(targetTriple, error);
+    if (!target)
+    {
+        llvm::errs() << "Failed to lookup target: " << error << "\n";
+        return 1;
+    }
+
+    llvm::outs() << "Compiling for target triple: " << targetTripleStr << "\n";
+
+    // Create the target machine
+    auto cpu = "generic"; // Generic CPU of the target architecture
+    auto features = "";   // No specific features
+    llvm::TargetOptions targetOptions;
+    auto relocModel = std::optional<llvm::Reloc::Model>(llvm::Reloc::Model::PIC_);
+    auto *targetMachine = target->createTargetMachine(targetTriple, cpu, features, targetOptions, relocModel);
+
+    llvmModule->setDataLayout(targetMachine->createDataLayout());
+
+    // Setup the output file
+    std::string objectFilename = "output.o"; // TODO make this a parameter
+    std::error_code ec;
+    llvm::raw_fd_ostream dest(objectFilename, ec, llvm::sys::fs::OpenFlags::OF_None);
+    if (ec)
+    {
+        llvm::errs() << "Failed to open output file: " << ec.message() << "\n";
+        return 1;
+    }
+
+    // Create a pass manager to emit the object code
+    llvm::legacy::PassManager pass;
+    auto fileType = llvm::CodeGenFileType::ObjectFile;
+
+    if (targetMachine->addPassesToEmitFile(pass, dest, nullptr, fileType))
+    {
+        llvm::errs() << "Target machine can't emit a file of this type\n";
+        return 1;
+    }
+
+    pass.run(*llvmModule);
+    dest.flush();
+
+    llvm::outs() << "Successfully emitted object file: " << objectFilename << "\n";
 
     return 0;
 }

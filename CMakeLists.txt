@@ -64,6 +64,13 @@ target_link_libraries(mvm_compile PRIVATE
   MLIRBuiltinToLLVMIRTranslation
   MLIRLLVMToLLVMIRTranslation
 
+  LLVMX86Info
+  LLVMX86Desc
+  LLVMSupport
+  LLVMTarget
+  LLVMCodeGen
+  LLVMX86CodeGen
+  LLVMMC
 )
 
 target_include_directories(mvm_compile PRIVATE 
