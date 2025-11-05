@@ -37,6 +37,9 @@ static llvm::cl::opt<std::string> intermediateIRDir(
         "Directory to save the intermediate IR files. IMPORTANT: If set compiler passes are not multithreaded"),
     llvm::cl::init("./data/intermediate-results/"));
 
+static llvm::cl::opt<std::string> outputFilename("o", llvm::cl::desc("Output filename for the generated object file"),
+                                                 llvm::cl::Required);
+
 int main(int argc, char **argv)
 {
     mlir::registerPassManagerCLOptions();
@@ -164,9 +167,8 @@ int main(int argc, char **argv)
     llvmModule->setDataLayout(targetMachine->createDataLayout());
 
     // Setup the output file
-    std::string objectFilename = "output.o"; // TODO make this a parameter
     std::error_code ec;
-    llvm::raw_fd_ostream dest(objectFilename, ec, llvm::sys::fs::OpenFlags::OF_None);
+    llvm::raw_fd_ostream dest(outputFilename, ec, llvm::sys::fs::OpenFlags::OF_None);
     if (ec)
     {
         llvm::errs() << "Failed to open output file: " << ec.message() << "\n";
@@ -186,7 +188,7 @@ int main(int argc, char **argv)
     pass.run(*llvmModule);
     dest.flush();
 
-    llvm::outs() << "Successfully emitted object file: " << objectFilename << "\n";
+    llvm::outs() << "Successfully emitted object file: " << outputFilename << "\n";
 
     return 0;
 }
