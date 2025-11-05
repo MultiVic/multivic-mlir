@@ -24,6 +24,8 @@ namespace
 
 struct MVMLinalgTilePass : public mlir::PassWrapper<MVMLinalgTilePass, mlir::OperationPass<mlir::func::FuncOp>>
 {
+    MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(MVMLinalgTilePass)
+
     // (Implementation is the same as before)
     MVMLinalgTilePass(const std::vector<int64_t> &tileSizes) : tileSizes(tileSizes)
     {
@@ -62,6 +64,8 @@ struct MVMLinalgTilePass : public mlir::PassWrapper<MVMLinalgTilePass, mlir::Ope
 
 struct FinalLoweringPassToLLVM : public mlir::PassWrapper<FinalLoweringPassToLLVM, mlir::OperationPass<mlir::ModuleOp>>
 {
+    MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(FinalLoweringPassToLLVM)
+
     // (Implementation is the same as before)
     void getDependentDialects(mlir::DialectRegistry &registry) const override
     {
