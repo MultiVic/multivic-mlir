@@ -88,7 +88,12 @@ int main(int argc, char **argv)
 
     // Define pipeline passes with strings (mlir-opt Syntax)
     std::string pipeline = "func.func(stablehlo-legalize-to-linalg),"
-                           "one-shot-bufferize{bufferize-function-boundaries},"
+
+                           "one-shot-bufferize{bufferize-function-boundaries "
+                           "function-boundary-type-conversion=identity-layout-map}," // TODO probably applies to all
+                                                                                     // functions, not only entry point
+
+                           "normalize-memrefs,"
                            "func.func(convert-linalg-to-loops,convert-scf-to-cf)";
 
     // Use the pipeline parser to build the pass manager.
@@ -132,6 +137,20 @@ int main(int argc, char **argv)
     }
 
     llvm::outs() << "Successfully generated LLVM IR module.\n";
+
+    if (intermediateIRDir.getValue() != "")
+    {
+        std::string llvmIRFilename = intermediateIRDir.getValue() + "/module.ll";
+        std::error_code ec;
+        llvm::raw_fd_ostream llvmIRFile(llvmIRFilename, ec, llvm::sys::fs::OpenFlags::OF_None);
+        if (ec)
+        {
+            llvm::errs() << "Failed to open LLVM IR output file: " << ec.message() << "\n";
+            return 1;
+        }
+        llvmModule->print(llvmIRFile, nullptr);
+        llvm::outs() << "Wrote intermediate LLVM IR to: " << llvmIRFilename << "\n";
+    }
 
     // TODO compile for x86 host, later this should be a parameter, and RISCV support should be added
     // Setup LLVM target machine

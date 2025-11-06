@@ -86,7 +86,10 @@ struct FinalLoweringPassToLLVM : public mlir::PassWrapper<FinalLoweringPassToLLV
         target.addLegalOp<mlir::ModuleOp>();
         target.addLegalOp<mlir::UnrealizedConversionCastOp>();
 
-        mlir::LLVMTypeConverter typeConverter(&getContext());
+        mlir::LowerToLLVMOptions options(&getContext());
+        // TODO probably applies to all functions, not only entry point
+        options.useBarePtrCallConv = true;
+        mlir::LLVMTypeConverter typeConverter(&getContext(), options);
 
         mlir::RewritePatternSet patterns(&getContext());
         mlir::arith::populateArithToLLVMConversionPatterns(typeConverter, patterns);
