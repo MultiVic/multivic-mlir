@@ -22,6 +22,10 @@ namespace
 {
 // --- Pass Implementations ---
 
+/*
+MVMLinalgTilePass tiles Linalg operations. The tile sizes are provided as a parameter (std::vector<int64_t>).
+Very basic naive implementation for testing purposes.
+*/
 struct MVMLinalgTilePass : public mlir::PassWrapper<MVMLinalgTilePass, mlir::OperationPass<mlir::func::FuncOp>>
 {
     MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(MVMLinalgTilePass)
@@ -62,6 +66,10 @@ struct MVMLinalgTilePass : public mlir::PassWrapper<MVMLinalgTilePass, mlir::Ope
     std::vector<int64_t> tileSizes;
 };
 
+/*
+FinalLoweringPassToLLVM lowers the entire given module to LLVM dialect.
+It combines various conversion patterns for arith, func, memref, and control flow dialects, present in upstream MLIR.
+*/
 struct FinalLoweringPassToLLVM : public mlir::PassWrapper<FinalLoweringPassToLLVM, mlir::OperationPass<mlir::ModuleOp>>
 {
     MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(FinalLoweringPassToLLVM)
