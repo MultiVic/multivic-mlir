@@ -10,3 +10,7 @@ data/intermediate-results/
 # Compilation results, object files, and executables
 *.o
 *.elf
+
+# Debug dumps
+*.dump
+*dump.txt
