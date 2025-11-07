@@ -88,7 +88,7 @@ struct FinalLoweringPassToLLVM : public mlir::PassWrapper<FinalLoweringPassToLLV
 
         mlir::LowerToLLVMOptions options(&getContext());
         // TODO probably applies to all functions, not only entry point
-        options.useBarePtrCallConv = true;
+        options.useBarePtrCallConv = false;
         mlir::LLVMTypeConverter typeConverter(&getContext(), options);
 
         mlir::RewritePatternSet patterns(&getContext());

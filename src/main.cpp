@@ -89,9 +89,9 @@ int main(int argc, char **argv)
     // Define pipeline passes with strings (mlir-opt Syntax)
     std::string pipeline = "func.func(stablehlo-legalize-to-linalg),"
 
-                           "one-shot-bufferize{bufferize-function-boundaries "
-                           "function-boundary-type-conversion=identity-layout-map}," // TODO probably applies to all
-                                                                                     // functions, not only entry point
+                           "one-shot-bufferize{bufferize-function-boundaries},"
+                           //"function-boundary-type-conversion=identity-layout-map}," // TODO probably applies to all
+                           // functions, not only entry point
 
                            "normalize-memrefs,"
                            "func.func(convert-linalg-to-loops,convert-scf-to-cf)";
