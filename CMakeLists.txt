@@ -1,6 +1,12 @@
-cmake_minimum_required(VERSION 3.21...3.24)
+cmake_minimum_required(VERSION 3.29)
+
+set(CMAKE_C_COMPILER clang)
+set(CMAKE_CXX_COMPILER clang++)
+set(CMAKE_LINKER_TYPE LLD)
 
 project(MVM C CXX ASM)
+
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_CXX_STANDARD 17)
@@ -30,7 +36,16 @@ mvm_llvm_add_external_project(stablehlo ${CMAKE_CURRENT_SOURCE_DIR}/third_party/
 list(POP_BACK CMAKE_MESSAGE_INDENT)
 
 # Create the executable
-add_executable(mvm_compile src/main.cpp)
+add_executable(mvm_compile 
+  src/main.cpp
+  src/Passes.cpp
+)
+
+# set_property(TARGET mvm_compile PROPERTY LINKER_TYPE LLD)
+
+target_include_directories(mvm_compile PUBLIC
+  ${CMAKE_CURRENT_SOURCE_DIR}/include
+)
 
 # Add dependencies to trigger the tablegen generation
 add_dependencies(mvm_compile PassesIncGen StablehloLinalgTransformsPassIncGen)
@@ -40,14 +55,22 @@ target_link_libraries(mvm_compile PRIVATE
   StablehloOps
   StablehloRegister
   StablehloLinalgTransforms
-  MLIRLinalgDialect
-  MLIRFuncDialect
+  
+  MLIRRegisterAllDialects # TODO currently linking all dialects, reduce to necessary ones later
+  MLIRRegisterAllPasses # TODO currently linking all passes, reduce to necessary ones later
   MLIRParser
   MLIRPass
   MLIRIR
-  LLVMCore
-  LLVMOption
+  MLIRBuiltinToLLVMIRTranslation
+  MLIRLLVMToLLVMIRTranslation
+
+  LLVMX86Info
+  LLVMX86Desc
   LLVMSupport
+  LLVMTarget
+  LLVMCodeGen
+  LLVMX86CodeGen
+  LLVMMC
 )
 
 target_include_directories(mvm_compile PRIVATE 

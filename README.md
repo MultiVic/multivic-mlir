@@ -14,7 +14,13 @@ cmake -G Ninja -B build/
 cmake --build build/
 ```
 
-## Test
+## Use the compiler
+```bash
+./build/mvm_compile <input_file>
+```
+
+- Use the `--intermediate-ir-dir=<dir>` option to dump the IR after each pass into the specified directory. Useful to see the effect of each pass.
+- Use the `-debug-only=dialect-conversion` option to see debug output from the dialect conversion passes. Useful if a conversion fails.
 
 ## Dialects
 Current Plan:
@@ -31,3 +37,18 @@ Current Plan:
 - vector
 - Refinement to riscv_v
 - llvm
+
+### Minimal set of dialects and passes for a end-to-end example
+- Dialects:
+    - StableHLO
+    - linalg
+    - memref
+    - scf/cf
+    - llvm
+
+- Passes:
+    - stablehlo-legalize-to-linalg
+    - convert-linalg-to-loops
+    - one-shot-bufferize (tensor -> memref)
+    - convert-scf-to-cf (scf.loop -> CFG of basic blocks and branches)
+    - (Collection of of passes to lower remaining dialects (func, cf, arith, memref) to llvm)
