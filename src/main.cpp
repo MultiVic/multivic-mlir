@@ -90,11 +90,13 @@ int main(int argc, char **argv)
     std::string pipeline = "func.func(stablehlo-legalize-to-linalg),"
 
                            "one-shot-bufferize{bufferize-function-boundaries},"
-                           //"function-boundary-type-conversion=identity-layout-map}," // TODO probably applies to all
-                           // functions, not only entry point
-
-                           "normalize-memrefs,"
-                           "func.func(convert-linalg-to-loops,convert-scf-to-cf)";
+                           "func.func(convert-linalg-to-loops,convert-scf-to-cf),"
+                           "func.func(llvm-request-c-wrappers),"
+                           "convert-arith-to-llvm,"
+                           "finalize-memref-to-llvm,"
+                           "convert-cf-to-llvm,"
+                           "convert-func-to-llvm,"
+                           "reconcile-unrealized-casts";
 
     // Use the pipeline parser to build the pass manager.
     if (mlir::failed(mlir::parsePassPipeline(pipeline, pm)))
@@ -102,12 +104,6 @@ int main(int argc, char **argv)
         llvm::errs() << "Failed to parse pass pipeline: " << pipeline << "\n";
         return 1;
     }
-
-    pm.addPass(mlir::mvm::createFinalLoweringPassToLLVM());
-    pm.addPass(mlir::createReconcileUnrealizedCastsPass());
-
-    // Add the stablehlo-legalize-to-linalg pass
-    // funcPM.addPass(mlir::stablehlo::createStablehloLegalizeToLinalgPass());
 
     // TODO Tiling commented out, optimizations will be added later
     // TODO Tile size is completely random here, should depend on heuristic and system parameters

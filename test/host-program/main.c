@@ -12,15 +12,7 @@ struct MemRefDescriptor4D
 };
 
 // Declare the function signature from the compiled MLIR object file.
-extern struct MemRefDescriptor4D add(
-    // First MemRef
-    void *input1_allocatedPtr, void *input1_alignedPtr, int64_t input1_offset, int64_t input1_size0,
-    int64_t input1_size1, int64_t input1_size2, int64_t input1_size3, int64_t input1_stride0, int64_t input1_stride1,
-    int64_t input1_stride2, int64_t input1_stride3,
-    // Second MemRef
-    void *input2_allocatedPtr, void *input2_alignedPtr, int64_t input2_offset, int64_t input2_size0,
-    int64_t input2_size1, int64_t input2_size2, int64_t input2_size3, int64_t input2_stride0, int64_t input2_stride1,
-    int64_t input2_stride2, int64_t input2_stride3);
+extern struct MemRefDescriptor4D _mlir_ciface_add(struct MemRefDescriptor4D *input1, struct MemRefDescriptor4D *input2);
 
 int main()
 {
@@ -55,13 +47,7 @@ int main()
         .strides = {shape[1] * shape[2] * shape[3], shape[2] * shape[3], shape[3], 1}};
 
     printf("Host program: Calling compiled function 'add'...\n");
-    struct MemRefDescriptor4D output_desc =
-        add(input1_desc.allocatedPtr, input1_desc.alignedPtr, input1_desc.offset, input1_desc.sizes[0],
-            input1_desc.sizes[1], input1_desc.sizes[2], input1_desc.sizes[3], input1_desc.strides[0],
-            input1_desc.strides[1], input1_desc.strides[2], input1_desc.strides[3], input2_desc.allocatedPtr,
-            input2_desc.alignedPtr, input2_desc.offset, input2_desc.sizes[0], input2_desc.sizes[1],
-            input2_desc.sizes[2], input2_desc.sizes[3], input2_desc.strides[0], input2_desc.strides[1],
-            input2_desc.strides[2], input2_desc.strides[3]);
+    struct MemRefDescriptor4D output_desc = _mlir_ciface_add(&input1_desc, &input2_desc);
     float *output_data = (float *)output_desc.alignedPtr;
 
     printf("Host program: Compiled function returned.\n");

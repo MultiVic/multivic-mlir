@@ -15,9 +15,6 @@ namespace mlir::mvm
 // Factory function for your custom tiling pass.
 std::unique_ptr<mlir::Pass> createMVMLinalgTilePass(const std::vector<int64_t> &tileSizes);
 
-// Factory function for your final lowering pass.
-std::unique_ptr<mlir::Pass> createFinalLoweringPassToLLVM();
-
 } // namespace mlir::mvm
 
 #endif
