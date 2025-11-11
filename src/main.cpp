@@ -82,6 +82,7 @@ int main(int argc, char **argv)
         return 1;
     }
 
+    // TODO Assumes the main function is called "main", this is the case for JAX generated stableHLO
     // Rename the main function to avoid conflicts later
     if (auto mainFunc = module->lookupSymbol<mlir::func::FuncOp>("main"))
     {
@@ -109,7 +110,9 @@ int main(int argc, char **argv)
     std::string pipeline = "canonicalize,"
                            "cse,"
                            "func.func(stablehlo-legalize-to-linalg),"
+                           "func.func(linalg-fuse-elementwise-ops),"
                            "one-shot-bufferize{bufferize-function-boundaries},"
+                           "buffer-results-to-out-params{hoist-static-allocs=true},"
                            "func.func(convert-linalg-to-loops),"
                            "lower-affine,"
                            "expand-strided-metadata,"

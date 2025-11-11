@@ -12,8 +12,8 @@ struct MemRefDescriptor4D
 };
 
 // Declare the function signature from the compiled MLIR object file.
-extern void _mlir_ciface_model(struct MemRefDescriptor4D *out, struct MemRefDescriptor4D *input1,
-                               struct MemRefDescriptor4D *input2);
+extern void _mlir_ciface_model(struct MemRefDescriptor4D *in1, struct MemRefDescriptor4D *in2,
+                               struct MemRefDescriptor4D *out);
 
 int main()
 {
@@ -24,6 +24,7 @@ int main()
 
     float *input_data1 = (float *)malloc(num_elements * sizeof(float));
     float *input_data2 = (float *)malloc(num_elements * sizeof(float));
+    float *output_data = (float *)malloc(num_elements * sizeof(float));
 
     // Initialize input data
     for (int64_t i = 0; i < num_elements; ++i)
@@ -47,12 +48,15 @@ int main()
         .sizes = {shape[0], shape[1], shape[2], shape[3]},
         .strides = {shape[1] * shape[2] * shape[3], shape[2] * shape[3], shape[3], 1}};
 
-    struct MemRefDescriptor4D output_desc;
+    struct MemRefDescriptor4D output_desc = {
+        .allocatedPtr = output_data,
+        .alignedPtr = output_data,
+        .offset = 0,
+        .sizes = {shape[0], shape[1], shape[2], shape[3]},
+        .strides = {shape[1] * shape[2] * shape[3], shape[2] * shape[3], shape[3], 1}};
 
     printf("Host program: Calling compiled function 'model'...\n");
-    _mlir_ciface_model(&output_desc, &input1_desc, &input2_desc);
-    float *output_data = (float *)output_desc.alignedPtr;
-
+    _mlir_ciface_model(&input1_desc, &input2_desc, &output_desc);
     printf("Host program: Compiled function returned.\n");
 
     // Verify results
