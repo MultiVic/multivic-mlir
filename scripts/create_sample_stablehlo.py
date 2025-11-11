@@ -3,22 +3,39 @@ import torch
 import torch.nn as nn
 import torchax as tx
 import torchax.export
+import argparse
 
-class SampleModel(nn.Module):
+class AddModel(nn.Module):
     def __init__(self):
-        super(SampleModel, self).__init__()
+        super(AddModel, self).__init__()
 
     def forward(self, x, y):
         return x + y
-    
-model = SampleModel()
-x = torch.randn(1, 3, 32, 32)
-y = torch.randn(1, 3, 32, 32)
-sample_input = (x, y)
-output = model(*sample_input)
-exported_model = export(model, sample_input)
 
-weights, stablehlo = tx.export.exported_program_to_stablehlo(exported_model)
+def main(args):
+    if args.model == "add":
+        model = AddModel()
+        x = torch.randn(1, 3, 32, 32)
+        y = torch.randn(1, 3, 32, 32)
+        sample_input = (x, y)
 
-with open("data/test-input/add_op_stablehlo.mlir", "w") as f:
-    f.write(stablehlo.mlir_module())
+        output = model(*sample_input)
+
+        export_model_as_stablehlo(model, sample_input, args.output_prefix)
+    else:
+        raise ValueError("Unsupported model type")
+
+def export_model_as_stablehlo(model, sample_input, filename_prefix):
+    exported_model = export(model, sample_input)
+    weights, stablehlo = tx.export.exported_program_to_stablehlo(exported_model)
+    with open(f"{filename_prefix}_stablehlo.mlir", "w") as f:
+        f.write(stablehlo.mlir_module())
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description="Create sample StableHLO files from PyTorch models.")
+    parser.add_argument("--model", type=str, choices=["add", "resnet18"], required=True, help="The model to export.")
+    parser.add_argument("--output_prefix", type=str, required=True, help="Prefix for the output StableHLO file.")
+
+    args = parser.parse_args()
+
+    main(args)
