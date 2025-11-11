@@ -18,10 +18,15 @@ def main(args):
         x = torch.randn(1, 3, 32, 32)
         y = torch.randn(1, 3, 32, 32)
         sample_input = (x, y)
-
-        output = model(*sample_input)
-
         export_model_as_stablehlo(model, sample_input, args.output_prefix)
+    
+    elif args.model == "resnet18":
+        from torchvision.models import resnet18
+        model = resnet18()
+        x = torch.randn(1, 3, 224, 224)
+        sample_input = (x,)
+        export_model_as_stablehlo(model, sample_input, args.output_prefix)
+        
     else:
         raise ValueError("Unsupported model type")
 

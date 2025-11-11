@@ -98,11 +98,15 @@ int main(int argc, char **argv)
                            "cse,"
                            "func.func(stablehlo-legalize-to-linalg),"
                            "one-shot-bufferize{bufferize-function-boundaries},"
-                           "func.func(convert-linalg-to-loops,convert-scf-to-cf),"
+                           "func.func(convert-linalg-to-loops),"
+                           "lower-affine,"
+                           "expand-strided-metadata,"
+                           "convert-scf-to-cf,"
                            "func.func(llvm-request-c-wrappers),"
                            "convert-arith-to-llvm,"
-                           "finalize-memref-to-llvm,"
+                           "convert-math-to-llvm,"
                            "convert-cf-to-llvm,"
+                           "finalize-memref-to-llvm,"
                            "convert-func-to-llvm,"
                            "reconcile-unrealized-casts";
 
