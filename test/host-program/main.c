@@ -12,7 +12,8 @@ struct MemRefDescriptor4D
 };
 
 // Declare the function signature from the compiled MLIR object file.
-extern struct MemRefDescriptor4D _mlir_ciface_add(struct MemRefDescriptor4D *input1, struct MemRefDescriptor4D *input2);
+extern void _mlir_ciface_model(struct MemRefDescriptor4D *out, struct MemRefDescriptor4D *input1,
+                               struct MemRefDescriptor4D *input2);
 
 int main()
 {
@@ -46,8 +47,10 @@ int main()
         .sizes = {shape[0], shape[1], shape[2], shape[3]},
         .strides = {shape[1] * shape[2] * shape[3], shape[2] * shape[3], shape[3], 1}};
 
-    printf("Host program: Calling compiled function 'add'...\n");
-    struct MemRefDescriptor4D output_desc = _mlir_ciface_add(&input1_desc, &input2_desc);
+    struct MemRefDescriptor4D output_desc;
+
+    printf("Host program: Calling compiled function 'model'...\n");
+    _mlir_ciface_model(&output_desc, &input1_desc, &input2_desc);
     float *output_data = (float *)output_desc.alignedPtr;
 
     printf("Host program: Compiled function returned.\n");

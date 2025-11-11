@@ -1,6 +1,7 @@
 #include "mvm/Passes.h"
 
 #include "mlir/Conversion/ReconcileUnrealizedCasts/ReconcileUnrealizedCasts.h"
+#include "mlir/Dialect/Func/IR/FuncOps.h"
 #include "mlir/IR/BuiltinOps.h"
 #include "mlir/IR/MLIRContext.h"
 #include "mlir/InitAllDialects.h"
@@ -69,6 +70,12 @@ int main(int argc, char **argv)
         return 1;
     }
 
+    // Rename the main function to avoid conflicts later
+    if (auto mainFunc = module->lookupSymbol<mlir::func::FuncOp>("main"))
+    {
+        mainFunc.setName("model");
+    }
+
     // Create a pass manager
     mlir::PassManager pm(&context);
     if (mlir::failed(mlir::applyPassManagerCLOptions(pm)))
@@ -87,8 +94,9 @@ int main(int argc, char **argv)
     }
 
     // Define pipeline passes with strings (mlir-opt Syntax)
-    std::string pipeline = "func.func(stablehlo-legalize-to-linalg),"
-
+    std::string pipeline = "canonicalize,"
+                           "cse,"
+                           "func.func(stablehlo-legalize-to-linalg),"
                            "one-shot-bufferize{bufferize-function-boundaries},"
                            "func.func(convert-linalg-to-loops,convert-scf-to-cf),"
                            "func.func(llvm-request-c-wrappers),"
