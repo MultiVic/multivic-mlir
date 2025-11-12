@@ -41,6 +41,18 @@ static llvm::cl::opt<std::string> intermediateIRDir(
 static llvm::cl::opt<std::string> outputFilename("o", llvm::cl::desc("Output filename for the generated object file"),
                                                  llvm::cl::Required);
 
+enum TargetArchEnum
+{
+    HOST,
+    RISCV32_BAREMETAL
+};
+
+static llvm::cl::opt<TargetArchEnum> targetArch(
+    "target", llvm::cl::desc("Specify the target architecture"),
+    llvm::cl::values(clEnumValN(HOST, "host", "Generate code for x86_64 host (default)"),
+                     clEnumValN(RISCV32_BAREMETAL, "riscv32-baremetal", "Generate code for RISC-V 32-bit bare metal")),
+    llvm::cl::init(HOST));
+
 int main(int argc, char **argv)
 {
     mlir::registerPassManagerCLOptions();
@@ -70,6 +82,7 @@ int main(int argc, char **argv)
         return 1;
     }
 
+    // TODO Assumes the main function is called "main", this is the case for JAX generated stableHLO
     // Rename the main function to avoid conflicts later
     if (auto mainFunc = module->lookupSymbol<mlir::func::FuncOp>("main"))
     {
@@ -94,11 +107,12 @@ int main(int argc, char **argv)
     }
 
     // Define pipeline passes with strings (mlir-opt Syntax)
-    std::string pipeline = "canonicalize,"
-                           "cse,"
+    std::string pipeline = "cse,"
                            "func.func(stablehlo-legalize-to-linalg),"
+                           "func.func(linalg-fuse-elementwise-ops),"
                            "one-shot-bufferize{bufferize-function-boundaries},"
-                           "func.func(convert-linalg-to-loops),"
+                           "buffer-results-to-out-params{hoist-static-allocs=true},"
+                           "func.func(convert-linalg-to-affine-loops),"
                            "lower-affine,"
                            "expand-strided-metadata,"
                            "convert-scf-to-cf,"
@@ -108,6 +122,7 @@ int main(int argc, char **argv)
                            "convert-cf-to-llvm,"
                            "finalize-memref-to-llvm,"
                            "convert-func-to-llvm,"
+                           "canonicalize,"
                            "reconcile-unrealized-casts";
 
     // Use the pipeline parser to build the pass manager.
@@ -160,16 +175,46 @@ int main(int argc, char **argv)
         llvm::outs() << "Wrote intermediate LLVM IR to: " << llvmIRFilename << "\n";
     }
 
-    // TODO compile for x86 host, later this should be a parameter, and RISCV support should be added
-    // Setup LLVM target machine
-    LLVMInitializeX86TargetInfo();
-    LLVMInitializeX86Target();
-    LLVMInitializeX86TargetMC();
-    LLVMInitializeX86AsmPrinter();
-    LLVMInitializeX86AsmParser();
+    std::string targetTripleStr;
+    std::string cpu;
+    std::string features;
+    std::optional<llvm::Reloc::Model> relocModel;
+
+    if (targetArch == HOST)
+    {
+        // Setup LLVM target machine
+        LLVMInitializeX86TargetInfo();
+        LLVMInitializeX86Target();
+        LLVMInitializeX86TargetMC();
+        LLVMInitializeX86AsmPrinter();
+        LLVMInitializeX86AsmParser();
+
+        targetTripleStr = llvm::sys::getDefaultTargetTriple();
+        cpu = "generic";
+        features = "";
+        relocModel = std::optional<llvm::Reloc::Model>(llvm::Reloc::Model::PIC_);
+    }
+    else if (targetArch == RISCV32_BAREMETAL)
+    {
+        // Setup LLVM target machine
+        LLVMInitializeRISCVTargetInfo();
+        LLVMInitializeRISCVTarget();
+        LLVMInitializeRISCVTargetMC();
+        LLVMInitializeRISCVAsmPrinter();
+        LLVMInitializeRISCVAsmParser();
+
+        targetTripleStr = "riscv32-unknown-elf";
+        cpu = "generic";
+        features = "+m,+a,+f";
+        relocModel = std::optional<llvm::Reloc::Model>(llvm::Reloc::Model::Static);
+    }
+    else
+    {
+        llvm::errs() << "Unsupported target architecture: " << targetArch << "\n";
+        return 1;
+    }
 
     // Get the target triple
-    std::string targetTripleStr = llvm::sys::getDefaultTargetTriple();
     llvm::Triple targetTriple(targetTripleStr);
     llvmModule->setTargetTriple(targetTriple);
 
@@ -185,10 +230,7 @@ int main(int argc, char **argv)
     llvm::outs() << "Compiling for target triple: " << targetTripleStr << "\n";
 
     // Create the target machine
-    auto cpu = "generic"; // Generic CPU of the target architecture
-    auto features = "";   // No specific features
     llvm::TargetOptions targetOptions;
-    auto relocModel = std::optional<llvm::Reloc::Model>(llvm::Reloc::Model::PIC_);
     auto *targetMachine = target->createTargetMachine(targetTriple, cpu, features, targetOptions, relocModel);
 
     llvmModule->setDataLayout(targetMachine->createDataLayout());
