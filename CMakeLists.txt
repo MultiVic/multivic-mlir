@@ -39,6 +39,7 @@ list(POP_BACK CMAKE_MESSAGE_INDENT)
 add_executable(mvm_compile 
   src/main.cpp
   src/Passes.cpp
+  src/Utils.cpp
 )
 
 # set_property(TARGET mvm_compile PROPERTY LINKER_TYPE LLD)
