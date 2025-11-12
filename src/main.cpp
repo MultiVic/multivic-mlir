@@ -107,13 +107,12 @@ int main(int argc, char **argv)
     }
 
     // Define pipeline passes with strings (mlir-opt Syntax)
-    std::string pipeline = "canonicalize,"
-                           "cse,"
+    std::string pipeline = "cse,"
                            "func.func(stablehlo-legalize-to-linalg),"
                            "func.func(linalg-fuse-elementwise-ops),"
                            "one-shot-bufferize{bufferize-function-boundaries},"
                            "buffer-results-to-out-params{hoist-static-allocs=true},"
-                           "func.func(convert-linalg-to-loops),"
+                           "func.func(convert-linalg-to-affine-loops),"
                            "lower-affine,"
                            "expand-strided-metadata,"
                            "convert-scf-to-cf,"
@@ -123,6 +122,7 @@ int main(int argc, char **argv)
                            "convert-cf-to-llvm,"
                            "finalize-memref-to-llvm,"
                            "convert-func-to-llvm,"
+                           "canonicalize,"
                            "reconcile-unrealized-casts";
 
     // Use the pipeline parser to build the pass manager.
