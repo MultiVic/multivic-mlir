@@ -11,6 +11,14 @@ class AddModel(nn.Module):
 
     def forward(self, x, y):
         return x + y
+    
+class ConvModel(nn.Module):
+    def __init__(self):
+        super(ConvModel, self).__init__()
+        self.conv = nn.Conv2d(in_channels=3, out_channels=64, kernel_size=3, stride=1, padding=1)
+
+    def forward(self, x):
+        return self.conv(x)
 
 def main(args):
     if args.model == "add":
@@ -18,17 +26,23 @@ def main(args):
         x = torch.randn(1, 3, 32, 32)
         y = torch.randn(1, 3, 32, 32)
         sample_input = (x, y)
-        export_model_as_stablehlo(model, sample_input, args.output_prefix)
+
+    elif args.model == "conv":
+        model = ConvModel()
+        x = torch.randn(1, 3, 224, 224)
+        sample_input = (x,)
     
     elif args.model == "resnet18":
         from torchvision.models import resnet18
         model = resnet18()
         x = torch.randn(1, 3, 224, 224)
         sample_input = (x,)
-        export_model_as_stablehlo(model, sample_input, args.output_prefix)
         
     else:
         raise ValueError("Unsupported model type")
+    
+    export_model_as_stablehlo(model, sample_input, args.output_prefix)
+
 
 def export_model_as_stablehlo(model, sample_input, filename_prefix):
     exported_model = export(model, sample_input)
@@ -38,7 +52,7 @@ def export_model_as_stablehlo(model, sample_input, filename_prefix):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Create sample StableHLO files from PyTorch models.")
-    parser.add_argument("--model", type=str, choices=["add", "resnet18"], required=True, help="The model to export.")
+    parser.add_argument("--model", type=str, choices=["add", "conv", "resnet18"], required=True, help="The model to export.")
     parser.add_argument("--output_prefix", type=str, required=True, help="Prefix for the output StableHLO file.")
 
     args = parser.parse_args()
