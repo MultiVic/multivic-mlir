@@ -20,3 +20,4 @@ data/intermediate-results/
 
 # Generated manifest header files for weights
 data/test-input/*.h
+test/*_manifest.h
