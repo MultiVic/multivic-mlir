@@ -50,6 +50,7 @@ target_include_directories(mvm_compile PUBLIC
 
 # Add dependencies to trigger the tablegen generation
 add_dependencies(mvm_compile PassesIncGen StablehloLinalgTransformsPassIncGen)
+add_dependencies(mvm_compile mlir_c_runner_utils)  # emits libmlir_c_runner_utils without linking it
 
 # Link against libraries (this also triggers compilation of these dependencies)
 target_link_libraries(mvm_compile PRIVATE 

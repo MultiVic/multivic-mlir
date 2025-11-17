@@ -76,6 +76,7 @@ macro(mvm_llvm_set_bundled_cmake_options)
   set(LLVM_APPEND_VC_REV OFF CACHE BOOL "")
   set(LLVM_ENABLE_IDE ON CACHE BOOL "")
   set(LLVM_ENABLE_BINDINGS OFF CACHE BOOL "")
+  set(MLIR_ENABLE_EXECUTION_ENGINE ON CACHE BOOL "")
 
   # Force LLVM to avoid dependencies, which we don't ever really want in our
   # limited builds.
