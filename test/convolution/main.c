@@ -16,7 +16,8 @@ struct MemRefDescriptor4D
 extern void _mlir_ciface_model(struct MemRefDescriptor4D *conv_weights, struct MemRefDescriptor4D *conv_bias,
                                struct MemRefDescriptor4D *input, struct MemRefDescriptor4D *output);
 
-unsigned char *base_weight_ptr = NULL; // TODO set pointer to loaded weights (maybe define fix in linker script)
+extern unsigned char __weights_start[];
+unsigned char *base_weight_ptr = __weights_start;
 
 int main()
 {
@@ -36,11 +37,10 @@ int main()
     float *output_data = (float *)malloc(num_elements_output * sizeof(float));
 
     // // Initialize input data
-    // for (int64_t i = 0; i < num_elements; ++i)
-    // {
-    //     input_data1[i] = (float)i;
-    //     input_data2[i] = (float)(i * 2);
-    // }
+    for (int64_t i = 0; i < num_elements_input; ++i)
+    {
+        input_data[i] = (float)i;
+    }
 
     struct MemRefDescriptor4D conv_weights_desc = {
         .allocatedPtr = base_weight_ptr + model_tensors[1].offset,
@@ -77,26 +77,8 @@ int main()
     _mlir_ciface_model(&conv_weights_desc, &conv_bias_desc, &input_desc, &output_desc);
     printf("Host program: Compiled function returned.\n");
 
-    // // Verify results
-    // printf("A[0,0,0,1] + B[0,0,0,1] = %f + %f = %f\n", input_data1[1], input_data2[1], output_data[1]);
-    // int errors = 0;
-    // for (int64_t i = 0; i < num_elements; ++i)
-    // {
-    //     float expected = input_data1[i] + input_data2[i];
-    //     if (output_data[i] != expected)
-    //     {
-    //         errors++;
-    //     }
-    // }
-
-    // if (errors == 0)
-    // {
-    //     printf("Host program: All results are correct!\n");
-    // }
-    // else
-    // {
-    //     printf("Host program: Found %d incorrect results!\n", errors);
-    // }
+    // Verify results (Check first non-padding related output element)
+    printf("Result at output[0,0,1,1]: %f\n", output_data[33]);
 
     free(input_data);
     free(output_data);

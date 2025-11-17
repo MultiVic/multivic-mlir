@@ -16,7 +16,16 @@ class AddModel(nn.Module):
 class ConvModel(nn.Module):
     def __init__(self):
         super(ConvModel, self).__init__()
-        self.conv = nn.Conv2d(in_channels=3, out_channels=64, kernel_size=3, stride=1, padding=1)
+        self.conv = nn.Conv2d(in_channels=1, out_channels=1, kernel_size=3, stride=1, padding=1)
+        gauss_kernel = torch.tensor(
+            [[
+            [ [1., 2., 1.],
+              [2., 4., 2.],
+              [1., 2., 1.] ]
+            ]]
+        ) / 16.0
+        self.conv.weight.data.copy_(gauss_kernel)
+        self.conv.bias.data.zero_()
 
     def forward(self, x):
         return self.conv(x)
@@ -30,7 +39,7 @@ def main(args):
 
     elif args.model == "conv":
         model = ConvModel()
-        x = torch.randn(1, 3, 224, 224)
+        x = torch.randn(1, 1, 32, 32)
         sample_input = (x,)
     
     elif args.model == "resnet18":
