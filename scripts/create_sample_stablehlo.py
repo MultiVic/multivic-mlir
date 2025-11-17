@@ -62,7 +62,7 @@ def to_c_type(numpy_dtype):
     return dtype_map.get(str(numpy_dtype), 'unknown_t')
 
 
-def export_weights_and_manifest(named_parameters_iterator, filename_prefix):
+def export_weights_and_manifest(named_parameters_iterator, filename_prefix, input_shape=None, output_shape=None):
     weights_list = list(named_parameters_iterator)
 
     if not weights_list:
@@ -101,8 +101,8 @@ def export_weights_and_manifest(named_parameters_iterator, filename_prefix):
 
     # Write the manifest header file
     total_weights_size = current_offset
-    header_filename = f"{filename_prefix}_weights.h"
-    header_guard = "_" + Path(filename_prefix).name.replace('-', '_').upper() + "_WEIGHTS_H"
+    header_filename = f"{filename_prefix}_manifest.h"
+    header_guard = "_" + Path(filename_prefix).name.replace('-', '_').upper() + "_MANIFEST_H"
 
     with open(header_filename, "w") as f_header:
         f_header.write(f"#ifndef {header_guard}\n")
@@ -111,6 +111,17 @@ def export_weights_and_manifest(named_parameters_iterator, filename_prefix):
         f_header.write("#include <stdint.h>\n\n")
 
         f_header.write("// IMPORTANT: This file is auto-generated. Do not edit manually.\n\n")
+
+        f_header.write(f"#define MAX_DIMS {max_dims}\n\n")
+
+        # Write input and output tensor shapes
+        if input_shape is not None:
+            input_shape_str = ", ".join(map(str, input_shape))
+            f_header.write(f"size_t input_shape[{max_dims or 1}] = {{{input_shape_str}}};\n\n")
+
+        if output_shape is not None:
+            output_shape_str = ", ".join(map(str, output_shape))
+            f_header.write(f"size_t output_shape[{max_dims or 1}] = {{{output_shape_str}}};\n\n")
 
         f_header.write(f"// Total size of the weight blob in bytes.\n")
         f_header.write(f"#define TOTAL_WEIGHTS_SIZE {total_weights_size}\n\n")
@@ -151,7 +162,19 @@ def export_model_as_stablehlo(model, sample_input, filename_prefix):
     with open(f"{filename_prefix}_stablehlo.mlir", "w") as f:
         f.write(stablehlo.mlir_module())
 
-    export_weights_and_manifest(model.named_parameters(), filename_prefix)
+    # Get input and output shapes
+    with torch.no_grad():
+        if isinstance(sample_input, tuple):
+            output = model(*sample_input)
+            # TODO only supports one input tensor and one output tensor for now
+            input_shape = list(sample_input[0].shape)
+        else:
+            output = model(sample_input)
+            input_shape = list(sample_input.shape)
+        
+        output_shape = list(output.shape) if hasattr(output, 'shape') else None
+
+    export_weights_and_manifest(model.named_parameters(), filename_prefix, input_shape, output_shape)
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Create sample StableHLO files from PyTorch models.")
