@@ -4,7 +4,7 @@ MLIR_OBJ_FILE ?= output.o
 # Compiler and flags
 CC = clang
 CFLAGS = -Wall -g -O0
-LDFLAGS = 
+LDFLAGS = ../../build/llvm-project/lib/libmlir_c_runner_utils.so
 
 # Target executable name
 TARGET = test-program.elf
