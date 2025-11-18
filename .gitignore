@@ -14,3 +14,10 @@ data/intermediate-results/
 # Debug dumps
 *.dump
 *dump.txt
+
+# Binary files e.g. weights
+*.bin
+
+# Generated manifest header files for weights
+data/test-input/*.h
+test/*/*_manifest.h
