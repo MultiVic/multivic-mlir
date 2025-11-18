@@ -36,10 +36,12 @@ mvm_llvm_add_external_project(stablehlo ${CMAKE_CURRENT_SOURCE_DIR}/third_party/
 list(POP_BACK CMAKE_MESSAGE_INDENT)
 
 # Create the executable
+file(GLOB SRC_FILES_TRANSFORMS "src/Transforms/*.cpp")
+
 add_executable(mvm_compile 
   src/main.cpp
-  src/Passes.cpp
   src/Utils.cpp
+  ${SRC_FILES_TRANSFORMS}
 )
 
 # set_property(TARGET mvm_compile PROPERTY LINKER_TYPE LLD)
@@ -51,6 +53,7 @@ target_include_directories(mvm_compile PUBLIC
 # Add dependencies to trigger the tablegen generation
 add_dependencies(mvm_compile PassesIncGen StablehloLinalgTransformsPassIncGen)
 add_dependencies(mvm_compile mlir_c_runner_utils)  # emits libmlir_c_runner_utils without linking it
+
 
 # Link against libraries (this also triggers compilation of these dependencies)
 target_link_libraries(mvm_compile PRIVATE 
