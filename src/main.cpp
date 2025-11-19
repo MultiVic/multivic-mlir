@@ -1,5 +1,5 @@
-#include "mvm/Passes.h"
-#include "mvm/Utils.h"
+#include "multivic/Passes.h"
+#include "multivic/Utils.h"
 
 #include "mlir/Dialect/Func/IR/FuncOps.h"
 #include "mlir/InitAllDialects.h"

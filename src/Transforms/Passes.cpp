@@ -1,5 +1,5 @@
 // src/Passes.cpp
-#include "mvm/Passes.h"
+#include "multivic/Passes.h"
 
 #include "mlir/Dialect/Func/IR/FuncOps.h"
 #include "mlir/Dialect/LLVMIR/LLVMDialect.h"
