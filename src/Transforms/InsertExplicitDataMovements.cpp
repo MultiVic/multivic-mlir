@@ -8,7 +8,8 @@ using namespace mlir;
 
 namespace
 {
-struct InserExplicitDataMovementsPass : public PassWrapper<InserExplicitDataMovementsPass, OperationPass<func::FuncOp>>
+struct InsertExplicitDataMovementsPass
+    : public PassWrapper<InsertExplicitDataMovementsPass, OperationPass<func::FuncOp>>
 {
     StringRef getArgument() const override
     {
@@ -100,5 +101,5 @@ struct InserExplicitDataMovementsPass : public PassWrapper<InserExplicitDataMove
 
 std::unique_ptr<Pass> mlir::multivic::createInsertExplicitDataMovementsPass()
 {
-    return std::make_unique<InserExplicitDataMovementsPass>();
+    return std::make_unique<InsertExplicitDataMovementsPass>();
 }
