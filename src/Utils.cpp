@@ -7,8 +7,7 @@
 #include "mlir/Pass/PassManager.h"
 #include "mlir/Pass/PassRegistry.h"
 
-#include "multivic/Transforms/ComputationDataMovementSplit.h"
-#include "multivic/Transforms/InsertExplicitDataMovements.h"
+#include "multivic/Transforms/Passes.h"
 
 // MLIR to LLVM IR includes
 #include "mlir/Target/LLVMIR/Dialect/Builtin/BuiltinToLLVMIRTranslation.h"
@@ -43,20 +42,24 @@ void applyMLIRPipeline(mlir::MLIRContext *mlirContextPtr, mlir::OwningOpRef<mlir
     std::string pipeline = "cse,"
                            "func.func(stablehlo-legalize-to-linalg),"
                            "func.func(linalg-fuse-elementwise-ops),"
+                           "func.func(mark-worker-core-computations),"
+                           "outline-worker-core-computations,"
                            "one-shot-bufferize{bufferize-function-boundaries},"
-                           "buffer-results-to-out-params{hoist-static-allocs=true},"
-                           "func.func(convert-linalg-to-affine-loops),"
-                           "expand-strided-metadata,"
-                           "lower-affine,"
-                           "convert-scf-to-cf,"
-                           "func.func(llvm-request-c-wrappers),"
-                           "convert-arith-to-llvm,"
-                           "convert-math-to-llvm,"
-                           "convert-cf-to-llvm,"
-                           "finalize-memref-to-llvm,"
-                           "convert-func-to-llvm,"
-                           "canonicalize,"
-                           "reconcile-unrealized-casts";
+                           "func.func(insert-explicit-data-movements),"
+                           "buffer-results-to-out-params{hoist-static-allocs=true}";
+
+    //    "func.func(convert-linalg-to-affine-loops),"
+    //    "expand-strided-metadata,"
+    //    "lower-affine,"
+    //    "convert-scf-to-cf,"
+    //    "func.func(llvm-request-c-wrappers),"
+    //    "convert-arith-to-llvm,"
+    //    "convert-math-to-llvm,"
+    //    "convert-cf-to-llvm,"
+    //    "finalize-memref-to-llvm,"
+    //    "convert-func-to-llvm,"
+    //    "canonicalize,"
+    //    "reconcile-unrealized-casts";
 
     // Use the pipeline parser to build the pass manager.
     if (mlir::failed(mlir::parsePassPipeline(pipeline, pm)))
@@ -65,10 +68,19 @@ void applyMLIRPipeline(mlir::MLIRContext *mlirContextPtr, mlir::OwningOpRef<mlir
         exit(1);
     }
 
-    // TODO Tiling commented out, optimizations will be added later
-    // TODO Tile size is completely random here, should depend on heuristic and system parameters
-    // std::vector<int64_t> tileSizes = {8, 8};
-    // funcPM.addPass(std::make_unique<MVMLinalgTilePass>(tileSizes));
+    // pm.addNestedPass<mlir::func::FuncOp>(mlir::multivic::createMarkWorkerCoreComputationsPass());
+    // pm.addPass(mlir::multivic::createOutlineWorkerCoreComputationsPass());
+
+    // mlir::bufferization::OneShotBufferizePassOptions bufferizeOptions;
+    // bufferizeOptions.bufferizeFunctionBoundaries = true;
+    // pm.addPass(mlir::bufferization::createOneShotBufferizePass(bufferizeOptions));
+
+    // pm.addNestedPass<mlir::func::FuncOp>(mlir::multivic::createInsertExplicitDataMovementsPass());
+
+    // mlir::bufferization::BufferResultsToOutParamsPassOptions bufferResultsToOutParamsOptions;
+    // bufferResultsToOutParamsOptions.hoistStaticAllocs = true;
+
+    // pm.addPass(mlir::bufferization::createBufferResultsToOutParamsPass(bufferResultsToOutParamsOptions));
 
     // Apply the pass
     if (mlir::failed(pm.run(*module)))

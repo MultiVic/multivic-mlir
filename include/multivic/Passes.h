@@ -13,7 +13,7 @@ namespace mlir::multivic
 {
 
 // Factory function for your custom tiling pass.
-std::unique_ptr<mlir::Pass> createmultivicLinalgTilePass(const std::vector<int64_t> &tileSizes);
+std::unique_ptr<mlir::Pass> createMultivicLinalgTilePass(const std::vector<int64_t> &tileSizes);
 
 } // namespace mlir::multivic
 

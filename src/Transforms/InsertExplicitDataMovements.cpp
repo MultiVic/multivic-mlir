@@ -1,25 +1,27 @@
-#include "multivic/Transforms/InsertExplicitDataMovements.h"
+#include "multivic/Transforms/Passes.h"
+
 #include "mlir/Dialect/Func/IR/FuncOps.h"
 #include "mlir/Dialect/MemRef/IR/MemRef.h"
 #include "mlir/IR/Builders.h"
 #include "mlir/IR/SymbolTable.h"
+
+namespace mlir::multivic
+{
+#define GEN_PASS_DEF_INSERTEXPLICITDATAMOVEMENTS
+#include "multivic/Transforms/Passes.h.inc"
+} // namespace mlir::multivic
 
 using namespace mlir;
 
 namespace
 {
 struct InsertExplicitDataMovementsPass
-    : public PassWrapper<InsertExplicitDataMovementsPass, OperationPass<func::FuncOp>>
+    : public multivic::impl::InsertExplicitDataMovementsBase<InsertExplicitDataMovementsPass>
 {
-    StringRef getArgument() const override
-    {
-        return "insert-explicit-data-movements";
-    }
-    StringRef getDescription() const override
-    {
-        return "Insert explicit data movement operations (memref.alloc with attribute) between management and worker "
-               "cores.";
-    }
+    using Base = multivic::impl::InsertExplicitDataMovementsBase<InsertExplicitDataMovementsPass>;
+
+    // Inherit constructors from the base class
+    using Base::Base;
 
     void runOnOperation() override
     {

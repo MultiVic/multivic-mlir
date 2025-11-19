@@ -1,5 +1,5 @@
-// src/Passes.cpp
-#include "multivic/Passes.h"
+#include "multivic/Passes.h" // TODO get rid of this completely and tiling pass implemented here in a later refactoring
+#include "multivic/Transforms/Passes.h"
 
 #include "mlir/Dialect/Func/IR/FuncOps.h"
 #include "mlir/Dialect/LLVMIR/LLVMDialect.h"
@@ -9,6 +9,9 @@
 #include "mlir/IR/PatternMatch.h"
 #include "mlir/Pass/Pass.h"
 #include "mlir/Transforms/DialectConversion.h"
+
+#define GEN_PASS_REGISTRATION
+#include "multivic/Transforms/Passes.h.inc"
 
 namespace
 {
@@ -69,6 +72,11 @@ namespace mlir::multivic
 std::unique_ptr<mlir::Pass> createMultivicLinalgTilePass(const std::vector<int64_t> &tileSizes)
 {
     return std::make_unique<MultivicLinalgTilePass>(tileSizes);
+}
+
+void registerMultivicPasses()
+{
+    registerPasses();
 }
 
 } // namespace mlir::multivic

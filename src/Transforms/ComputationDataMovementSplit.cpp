@@ -1,21 +1,24 @@
-#include "multivic/Transforms/ComputationDataMovementSplit.h"
+#include "multivic/Transforms/Passes.h"
+
 #include "mlir/Dialect/Func/IR/FuncOps.h"
 #include "mlir/Dialect/Linalg/IR/Linalg.h"
+
+namespace mlir::multivic
+{
+#define GEN_PASS_DEF_MARKWORKERCORECOMPUTATIONS
+#define GEN_PASS_DEF_OUTLINEWORKERCORECOMPUTATIONS
+#include "multivic/Transforms/Passes.h.inc"
+} // namespace mlir::multivic
 
 using namespace mlir;
 
 namespace
 {
-struct MarkWorkerCoreComputationsPass : public PassWrapper<MarkWorkerCoreComputationsPass, OperationPass<func::FuncOp>>
+struct MarkWorkerCoreComputationsPass
+    : public multivic::impl::MarkWorkerCoreComputationsBase<MarkWorkerCoreComputationsPass>
 {
-    StringRef getArgument() const override
-    {
-        return "mark-worker-core-computations";
-    }
-    StringRef getDescription() const override
-    {
-        return "Mark Linalg ops that should run on the worker cores.";
-    }
+    using Base = multivic::impl::MarkWorkerCoreComputationsBase<MarkWorkerCoreComputationsPass>;
+    using Base::Base;
 
     void runOnOperation() override
     {
@@ -32,16 +35,10 @@ struct MarkWorkerCoreComputationsPass : public PassWrapper<MarkWorkerCoreComputa
 };
 
 struct OutlineWorkerCoreComputationsPass
-    : public PassWrapper<OutlineWorkerCoreComputationsPass, OperationPass<ModuleOp>>
+    : public multivic::impl::OutlineWorkerCoreComputationsBase<OutlineWorkerCoreComputationsPass>
 {
-    StringRef getArgument() const override
-    {
-        return "outline-worker-core-computations";
-    }
-    StringRef getDescription() const override
-    {
-        return "Outline worker core computations into separate functions.";
-    }
+    using Base = multivic::impl::OutlineWorkerCoreComputationsBase<OutlineWorkerCoreComputationsPass>;
+    using Base::Base;
 
     void runOnOperation() override
     {

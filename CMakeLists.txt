@@ -62,6 +62,7 @@ multivic_tablegen_passes(
 
 target_include_directories(mvm_compile PUBLIC
   ${CMAKE_CURRENT_SOURCE_DIR}/include
+  ${CMAKE_CURRENT_BINARY_DIR}/include
 )
 
 # Add dependencies to trigger the tablegen generation

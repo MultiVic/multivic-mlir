@@ -3,17 +3,39 @@
 
 include "mlir/Pass/PassBase.td"
 
-def InsertExplicitDataMovements : Pass<"insert-explicit-data-movements", "func::FuncOp"> {
+def MarkWorkerCoreComputations : Pass<"mark-worker-core-computations", "::mlir::func::FuncOp"> {
+  let summary = "Mark Linalg ops that should run on the worker core.";
+  let description = [{
+    Marks Linalg operations that are to be executed on the Worker Core.
+  }];
+
+  let constructor = "::mlir::multivic::createMarkWorkerCoreComputationsPass()";
+
+  let dependentDialects = ["::mlir::linalg::LinalgDialect"];
+}
+
+def OutlineWorkerCoreComputations : Pass<"outline-worker-core-computations", "::mlir::ModuleOp"> {
+  let summary = "Outline worker core computations into separate functions.";
+  let description = [{
+    Outlines computations marked for the Worker Core into separate functions.
+  }];
+
+  let constructor = "::mlir::multivic::createOutlineWorkerCoreComputationsPass()";
+
+  let dependentDialects = ["::mlir::func::FuncDialect"];
+}
+
+def InsertExplicitDataMovements : Pass<"insert-explicit-data-movements", "::mlir::func::FuncOp"> {
   let summary = "Insert allocs and copies for data movement.";
   let description = [{
     Explicitly manages data movement between DRAM and Worker Core Scratchpads.
   }];
   
   // This tells TableGen what C++ function to call to create the pass
-  let constructor = "multivic::createInsertExplicitDataMovementsPass()";
+  let constructor = "::mlir::multivic::createInsertExplicitDataMovementsPass()";
   
   // We need to rely on our dialect
-  let dependentDialects = ["multivic::MultiVicDialect", "memref::MemRefDialect"];
+  let dependentDialects = ["::mlir::memref::MemRefDialect"];
 }
 
 #endif // MULTIVIC_PASSES_TD
