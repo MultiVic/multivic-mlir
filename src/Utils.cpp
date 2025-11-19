@@ -1,8 +1,14 @@
-#include "mvm/Utils.h"
+#include "multivic/Utils.h"
 
 // MLIR Pipeline includes
+
+#include "mlir/Dialect/Bufferization/Transforms/Passes.h"
+#include "mlir/Dialect/Func/IR/FuncOps.h"
 #include "mlir/Pass/PassManager.h"
 #include "mlir/Pass/PassRegistry.h"
+
+#include "multivic/Transforms/ComputationDataMovementSplit.h"
+#include "multivic/Transforms/InsertExplicitDataMovements.h"
 
 // MLIR to LLVM IR includes
 #include "mlir/Target/LLVMIR/Dialect/Builtin/BuiltinToLLVMIRTranslation.h"
@@ -18,7 +24,7 @@
 #include "llvm/Target/TargetOptions.h"
 #include "llvm/TargetParser/Host.h"
 
-namespace mvm
+namespace multivic
 {
 void applyMLIRPipeline(mlir::MLIRContext *mlirContextPtr, mlir::OwningOpRef<mlir::ModuleOp> &module,
                        const std::string &intermediateIRDir)
@@ -191,4 +197,4 @@ void writeLLVMIRToFile(llvm::Module &llvmModule, const std::string &filename)
     llvm::outs() << "Wrote intermediate LLVM IR to: " << filename << "\n";
 }
 
-} // namespace mvm
+} // namespace multivic
