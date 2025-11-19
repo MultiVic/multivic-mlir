@@ -109,7 +109,7 @@ struct OutlineWorkerCoreComputationsPass
 
 namespace mlir
 {
-namespace mvm
+namespace multivic
 {
 
 std::unique_ptr<Pass> createMarkWorkerCoreComputationsPass()
@@ -122,5 +122,5 @@ std::unique_ptr<Pass> createOutlineWorkerCoreComputationsPass()
     return std::make_unique<OutlineWorkerCoreComputationsPass>();
 }
 
-} // namespace mvm
+} // namespace multivic
 } // namespace mlir

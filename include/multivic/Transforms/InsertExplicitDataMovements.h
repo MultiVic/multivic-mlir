@@ -3,7 +3,7 @@
 
 namespace mlir
 {
-namespace mvm
+namespace multivic
 {
 
 std::unique_ptr<Pass> createInsertExplicitDataMovementsPass();

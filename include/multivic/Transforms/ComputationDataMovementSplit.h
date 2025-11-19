@@ -3,11 +3,11 @@
 
 namespace mlir
 {
-namespace mvm
+namespace multivic
 {
 
 std::unique_ptr<Pass> createMarkWorkerCoreComputationsPass();
 std::unique_ptr<Pass> createOutlineWorkerCoreComputationsPass();
 
-} // namespace mvm
+} // namespace multivic
 } // namespace mlir

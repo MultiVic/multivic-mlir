@@ -23,12 +23,12 @@ static llvm::cl::opt<std::string> intermediateIRDir(
 static llvm::cl::opt<std::string> outputFilename("o", llvm::cl::desc("Output filename for the generated object file"),
                                                  llvm::cl::Required);
 
-static llvm::cl::opt<mvm::TargetArchEnum> targetArch(
+static llvm::cl::opt<multivic::TargetArchEnum> targetArch(
     "target", llvm::cl::desc("Specify the target architecture"),
-    llvm::cl::values(clEnumValN(mvm::TargetArchEnum::HOST, "host", "Generate code for x86_64 host (default)"),
-                     clEnumValN(mvm::TargetArchEnum::RISCV32_BAREMETAL, "riscv32-baremetal",
+    llvm::cl::values(clEnumValN(multivic::TargetArchEnum::HOST, "host", "Generate code for x86_64 host (default)"),
+                     clEnumValN(multivic::TargetArchEnum::RISCV32_BAREMETAL, "riscv32-baremetal",
                                 "Generate code for RISC-V 32-bit bare metal")),
-    llvm::cl::init(mvm::TargetArchEnum::HOST));
+    llvm::cl::init(multivic::TargetArchEnum::HOST));
 
 int main(int argc, char **argv)
 {
@@ -65,17 +65,17 @@ int main(int argc, char **argv)
         mainFunc.setName("model");
     }
 
-    mvm::applyMLIRPipeline(&context, module, intermediateIRDir.getValue());
+    multivic::applyMLIRPipeline(&context, module, intermediateIRDir.getValue());
 
     llvm::LLVMContext llvmContext;
-    std::unique_ptr<llvm::Module> llvmModulePtr = mvm::convertMLIRToLLVMIR(&context, &llvmContext, module);
+    std::unique_ptr<llvm::Module> llvmModulePtr = multivic::convertMLIRToLLVMIR(&context, &llvmContext, module);
 
     if (intermediateIRDir.getValue() != "")
     {
-        mvm::writeLLVMIRToFile(*llvmModulePtr, intermediateIRDir.getValue() + "/module.ll");
+        multivic::writeLLVMIRToFile(*llvmModulePtr, intermediateIRDir.getValue() + "/module.ll");
     }
 
-    mvm::generateObjectFile(*llvmModulePtr, outputFilename, targetArch.getValue());
+    multivic::generateObjectFile(*llvmModulePtr, outputFilename, targetArch.getValue());
 
     return 0;
 }

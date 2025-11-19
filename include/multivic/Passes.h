@@ -1,5 +1,5 @@
-#ifndef MVM_PASSES_H
-#define MVM_PASSES_H
+#ifndef MULTIVIC_PASSES_H
+#define MULTIVIC_PASSES_H
 #include <memory>
 #include <vector>
 
@@ -9,12 +9,12 @@ namespace mlir
 class Pass;
 } // namespace mlir
 
-namespace mlir::mvm
+namespace mlir::multivic
 {
 
 // Factory function for your custom tiling pass.
-std::unique_ptr<mlir::Pass> createMVMLinalgTilePass(const std::vector<int64_t> &tileSizes);
+std::unique_ptr<mlir::Pass> createmultivicLinalgTilePass(const std::vector<int64_t> &tileSizes);
 
-} // namespace mlir::mvm
+} // namespace mlir::multivic
 
 #endif

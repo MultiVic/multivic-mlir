@@ -98,7 +98,7 @@ struct InserExplicitDataMovementsPass : public PassWrapper<InserExplicitDataMove
 };
 } // namespace
 
-std::unique_ptr<Pass> mlir::mvm::createInsertExplicitDataMovementsPass()
+std::unique_ptr<Pass> mlir::multivic::createInsertExplicitDataMovementsPass()
 {
     return std::make_unique<InserExplicitDataMovementsPass>();
 }

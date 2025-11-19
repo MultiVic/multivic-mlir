@@ -15,24 +15,25 @@ namespace
 // --- Pass Implementations ---
 
 /*
-MVMLinalgTilePass tiles Linalg operations. The tile sizes are provided as a parameter (std::vector<int64_t>).
+MultivicLinalgTilePass tiles Linalg operations. The tile sizes are provided as a parameter (std::vector<int64_t>).
 Very basic naive implementation for testing purposes.
 */
-struct MVMLinalgTilePass : public mlir::PassWrapper<MVMLinalgTilePass, mlir::OperationPass<mlir::func::FuncOp>>
+struct MultivicLinalgTilePass
+    : public mlir::PassWrapper<MultivicLinalgTilePass, mlir::OperationPass<mlir::func::FuncOp>>
 {
-    MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(MVMLinalgTilePass)
+    MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(MultivicLinalgTilePass)
 
     // (Implementation is the same as before)
-    MVMLinalgTilePass(const std::vector<int64_t> &tileSizes) : tileSizes(tileSizes)
+    MultivicLinalgTilePass(const std::vector<int64_t> &tileSizes) : tileSizes(tileSizes)
     {
     }
     mlir::StringRef getArgument() const override
     {
-        return "mvm-linalg-tile";
+        return "multivic-linalg-tile";
     }
     mlir::StringRef getName() const override
     {
-        return "MVM Linalg Tile Pass";
+        return "Multivic Linalg Tile Pass";
     }
     void runOnOperation() override
     {
@@ -62,12 +63,12 @@ struct MVMLinalgTilePass : public mlir::PassWrapper<MVMLinalgTilePass, mlir::Ope
 
 // --- Factory Functions and Registration ---
 
-namespace mlir::mvm
+namespace mlir::multivic
 {
 
-std::unique_ptr<mlir::Pass> createMVMLinalgTilePass(const std::vector<int64_t> &tileSizes)
+std::unique_ptr<mlir::Pass> createMultivicLinalgTilePass(const std::vector<int64_t> &tileSizes)
 {
-    return std::make_unique<MVMLinalgTilePass>(tileSizes);
+    return std::make_unique<MultivicLinalgTilePass>(tileSizes);
 }
 
-} // namespace mlir::mvm
+} // namespace mlir::multivic
