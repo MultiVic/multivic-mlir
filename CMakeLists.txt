@@ -25,6 +25,7 @@ list(APPEND CMAKE_MODULE_PATH
 )
 
 include(mvm_llvm)
+include(mvm_tablegen)
 
 # Add LLVM
 mvm_llvm_configure_bundled()
@@ -44,6 +45,19 @@ add_executable(mvm_compile
   ${SRC_FILES_TRANSFORMS}
 )
 
+# Use llvm and mlir include dirs, to find the base includes for tablegen
+include_directories(
+  ${LLVM_INCLUDE_DIRS}
+  ${MLIR_INCLUDE_DIRS}
+)
+
+# Add tablegen targets for Passes and Dialect
+multivic_tablegen_passes(
+  MultiVicPassesIncGen
+  include/multivic/Transforms/Passes.td
+  include/multivic/Transforms/Passes
+)
+
 # set_property(TARGET mvm_compile PROPERTY LINKER_TYPE LLD)
 
 target_include_directories(mvm_compile PUBLIC
@@ -53,7 +67,7 @@ target_include_directories(mvm_compile PUBLIC
 # Add dependencies to trigger the tablegen generation
 add_dependencies(mvm_compile PassesIncGen StablehloLinalgTransformsPassIncGen)
 add_dependencies(mvm_compile mlir_c_runner_utils)  # emits libmlir_c_runner_utils without linking it
-
+add_dependencies(mvm_compile MultiVicPassesIncGen)
 
 # Link against libraries (this also triggers compilation of these dependencies)
 target_link_libraries(mvm_compile PRIVATE 
