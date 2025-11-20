@@ -1,7 +1,9 @@
+#include "multivic/Dialect/MultiVicDialect.h"
 #include "multivic/Transforms/Passes.h"
 
 #include "mlir/Dialect/Func/IR/FuncOps.h"
 #include "mlir/Dialect/Linalg/IR/Linalg.h"
+#include "llvm/ADT/StringRef.h"
 
 namespace mlir::multivic
 {
@@ -25,11 +27,14 @@ struct MarkWorkerCoreComputationsPass
         func::FuncOp func = getOperation();
         OpBuilder builder(&getContext());
 
+        constexpr llvm::StringLiteral targetAttrName = multivic::TargetAttr::name;
+
         // Traverse all operations in the function
         func.walk([&](linalg::LinalgOp linalgOp) {
             // Lambda will be called for each Linalg operation
             // Here we mark the operation with an attribute
-            linalgOp->setAttr("multivic.target", builder.getStringAttr("worker_core"));
+            auto targetAttr = multivic::TargetAttr::get(builder.getContext(), multivic::Target::WorkerCore);
+            linalgOp->setAttr(targetAttrName, targetAttr);
         });
     }
 };
@@ -45,11 +50,13 @@ struct OutlineWorkerCoreComputationsPass
         ModuleOp module = getOperation();
         MLIRContext *context = &getContext();
 
+        constexpr llvm::StringLiteral targetAttrName = multivic::TargetAttr::name;
+
         // Find all operations marked with the "multivic.target" attribute set to "worker_core"
         std::vector<Operation *> workerCoreOps;
         module.walk([&](Operation *op) {
-            auto targetAttr = op->getAttrOfType<StringAttr>("multivic.target");
-            if (targetAttr && targetAttr.getValue() == "worker_core")
+            auto targetAttr = op->getAttrOfType<multivic::TargetAttr>(targetAttrName);
+            if (targetAttr && targetAttr.getValue() == multivic::Target::WorkerCore)
             {
                 workerCoreOps.push_back(op);
             }

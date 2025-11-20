@@ -1,5 +1,7 @@
 #include "multivic/Utils.h"
 
+#include "multivic/Dialect/MultiVicDialect.h"
+
 // MLIR Pipeline includes
 
 #include "mlir/Dialect/Bufferization/Transforms/Passes.h"
@@ -28,6 +30,8 @@ namespace multivic
 void applyMLIRPipeline(mlir::MLIRContext *mlirContextPtr, mlir::OwningOpRef<mlir::ModuleOp> &module,
                        const std::string &intermediateIRDir)
 {
+    mlirContextPtr->loadDialect<mlir::multivic::MultiVicDialect>();
+
     // Create a pass manager
     mlir::PassManager pm(mlirContextPtr);
 

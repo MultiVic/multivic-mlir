@@ -41,6 +41,10 @@ function(multivic_tablegen_dialect TARGET TD_FILE DIALECT_NAME)
   mlir_tablegen(${DIALECT_NAME}Attributes.h.inc -gen-attrdef-decls)
   mlir_tablegen(${DIALECT_NAME}Attributes.cpp.inc -gen-attrdef-defs)
 
+  # 4. Generate Operations
+  # mlir_tablegen(${DIALECT_NAME}Ops.h.inc -gen-op-decls)
+  # mlir_tablegen(${DIALECT_NAME}Ops.cpp.inc -gen-op-defs)
+
   # Create the CMake target
   add_public_tablegen_target(${TARGET})
 endfunction()

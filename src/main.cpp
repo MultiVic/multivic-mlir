@@ -1,3 +1,4 @@
+#include "multivic/Dialect/MultiVicDialect.h"
 #include "multivic/Transforms/Passes.h"
 #include "multivic/Utils.h"
 
@@ -42,6 +43,7 @@ int main(int argc, char **argv)
     // necessary
     mlir::registerAllDialects(registry);
     mlir::stablehlo::registerAllDialects(registry);
+    registry.insert<mlir::multivic::MultiVicDialect>();
 
     mlir::registerAllPasses();
     mlir::stablehlo::registerStablehloLinalgTransformsPasses();
