@@ -12,14 +12,16 @@ using namespace mlir::multivic;
 
 #define GET_ATTRDEF_CLASSES
 #include "multivic/Dialect/MultiVicDialectAttributes.cpp.inc"
-// #include "multivic/Dialect/MultiVicDialectOps.cpp.inc"
+
+#define GET_OP_CLASSES
+#include "multivic/Dialect/MultiVicDialectOps.cpp.inc"
 
 void MultiVicDialect::initialize()
 {
-    //     addOperations<
-    // #define GET_OP_LIST
-    // #include "multivic/Dialect/MultiVicDialectOps.cpp.inc"
-    //         >();
+    addOperations<
+#define GET_OP_LIST
+#include "multivic/Dialect/MultiVicDialectOps.cpp.inc"
+        >();
 
     addAttributes<
 #define GET_ATTRDEF_LIST

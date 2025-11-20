@@ -3,8 +3,8 @@
 
 include "mlir/IR/DialectBase.td"
 include "mlir/IR/EnumAttr.td"
-//include "mlir/IR/OpBase.td"
-//include "mlir/Interfaces/SideEffectInterfaces.td"
+include "mlir/IR/OpBase.td"
+include "mlir/Interfaces/SideEffectInterfaces.td"
 
 // --- 1. Dialect Definition ---
 def MultiVic_Dialect : Dialect {
@@ -33,33 +33,33 @@ def TargetAttr : EnumAttr<MultiVic_Dialect, TargetEnum, "target"> {
 
 // --- 3. Operations ---
 
-// // Base class for MultiVic operations
-// class MultiVic_Op<string mnemonic, list<Trait> traits = []> :
-//     Op<MultiVic_Dialect, mnemonic, traits>;
+// Base class for MultiVic operations
+class MultiVic_Op<string mnemonic, list<Trait> traits = []> :
+    Op<MultiVic_Dialect, mnemonic, traits>;
 
-// // Operation: alloc_spm
-// // Allocates memory in the Scratchpad.
-// def AllocSPMOp : MultiVic_Op<"alloc_spm", [MemoryEffects<[MemAlloc]>]> {
-//   let summary = "Allocates a buffer in Scratchpad Memory";
+// Operation: alloc_spm
+// Allocates memory in the Scratchpad.
+def AllocSPMOp : MultiVic_Op<"alloc_spm", [MemoryEffects<[MemAlloc]>]> {
+  let summary = "Allocates a buffer in Scratchpad Memory";
   
-//   // Arguments: dynamic sizes (for dynamic shapes) and optional alignment
-//   let arguments = (ins Variadic<Index>:$dynamicSizes, OptionalAttr<I64Attr>:$alignment);
+  // Arguments: dynamic sizes (for dynamic shapes) and optional alignment
+  let arguments = (ins Variadic<Index>:$dynamicSizes, OptionalAttr<I64Attr>:$alignment);
   
-//   // Result: The allocated memref
-//   let results = (outs AnyMemRef:$memref);
+  // Result: The allocated memref
+  let results = (outs AnyMemRef:$memref);
 
-//   // Custom assembly format for cleaner IR
-//   let assemblyFormat = "`(` $dynamicSizes `)` attr-dict `:` type($memref)";
-// }
+  // Custom assembly format for cleaner IR
+  let assemblyFormat = "`(` $dynamicSizes `)` attr-dict `:` type($memref)";
+}
 
-// // Operation: dealloc_spm
-// // Frees memory in the Scratchpad.
-// def DeallocSPMOp : MultiVic_Op<"dealloc_spm", [MemoryEffects<[MemFree]>]> {
-//   let summary = "Deallocates a buffer from Scratchpad Memory";
+// Operation: dealloc_spm
+// Frees memory in the Scratchpad.
+def DeallocSPMOp : MultiVic_Op<"dealloc_spm", [MemoryEffects<[MemFree]>]> {
+  let summary = "Deallocates a buffer from Scratchpad Memory";
   
-//   let arguments = (ins AnyMemRef:$memref);
+  let arguments = (ins AnyMemRef:$memref);
   
-//   let assemblyFormat = "$memref attr-dict `:` type($memref)";
-// }
+  let assemblyFormat = "$memref attr-dict `:` type($memref)";
+}
 
 #endif // MULTIVIC_DIALECT_TD

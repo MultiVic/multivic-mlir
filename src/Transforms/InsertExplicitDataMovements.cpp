@@ -1,3 +1,4 @@
+#include "multivic/Dialect/MultiVicDialect.h"
 #include "multivic/Transforms/Passes.h"
 
 #include "mlir/Dialect/Func/IR/FuncOps.h"
@@ -44,7 +45,6 @@ struct InsertExplicitDataMovementsPass
             Location loc = callOp.getLoc();
 
             SmallVector<Value> scratchpadBuffers;
-            SmallVector<Value> originalAllocs;
 
             // Allocate buffers in the scratchpad
             // TODO maybe replace attribute with custom op multivic.alloc_scratchpad
@@ -54,18 +54,13 @@ struct InsertExplicitDataMovementsPass
 
                 auto allocType = MemRefType::get(stridedType.getShape(), stridedType.getElementType());
 
-                // Alloc operation
-                auto allocOp = builder.create<memref::AllocOp>(loc, allocType);
-                // TODO replace with enum attribute, define custom dialect for that in tablegen
-                allocOp->setAttr("multivic.memory_region", builder.getStringAttr("scratchpad"));
+                auto allocOp = builder.create<multivic::AllocSPMOp>(loc, allocType, ValueRange{}, IntegerAttr());
 
-                originalAllocs.push_back(allocOp.getResult());
-
-                Value castedAlloc = builder.create<memref::CastOp>(loc, stridedType, allocOp.getResult());
+                Value castedAlloc = builder.create<memref::CastOp>(loc, stridedType, allocOp.getMemref());
                 scratchpadBuffers.push_back(castedAlloc);
 
                 // Copy from original buffer to scratchpad buffer
-                builder.create<memref::CopyOp>(loc, operand, allocOp.getResult());
+                builder.create<memref::CopyOp>(loc, operand, allocOp.getMemref());
             }
 
             // Create new call operation with scratchpad buffers as operands
@@ -83,14 +78,7 @@ struct InsertExplicitDataMovementsPass
             // Deallocate scratchpad buffers
             for (Value buffer : scratchpadBuffers)
             {
-                // Find the original alloc op to add the attribute to the dealloc
-                auto allocOp = buffer.getDefiningOp<memref::AllocOp>();
-                auto deallocOp = builder.create<memref::DeallocOp>(loc, buffer);
-                // TODO replace with enum attribute, define custom dialect for that in tablegen
-                if (allocOp && allocOp->hasAttr("multivic.memory_region"))
-                {
-                    deallocOp->setAttr("multivic.memory_region", allocOp->getAttr("multivic.memory_region"));
-                }
+                builder.create<multivic::DeallocSPMOp>(loc, buffer);
             }
 
             // // Erase the original call operation
