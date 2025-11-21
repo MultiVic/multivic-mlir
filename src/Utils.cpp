@@ -102,6 +102,8 @@ void applyMLIRPipelineWithSplit(mlir::MLIRContext *mlirContextPtr, mlir::OwningO
 void applyMLIRPipelineWorkerCores(mlir::MLIRContext *mlirContextPtr, mlir::OwningOpRef<mlir::ModuleOp> &module,
                                   const std::string &intermediateIRDir)
 {
+    mlir::PassManager pm(mlirContextPtr);
+
     const std::string intermediateIRSubDir = intermediateIRDir + "/worker_cores";
     if (!intermediateIRDir.empty())
     {
@@ -122,12 +124,51 @@ void applyMLIRPipelineWorkerCores(mlir::MLIRContext *mlirContextPtr, mlir::Ownin
 
         module->print(outputFile);
         llvm::outs() << "Wrote worker cores module before lowering to: " << outputPath << "\n";
+
+        // Enable IR printing for the passmanager
+        (*mlirContextPtr).disableMultithreading();
+        pm.enableIRPrintingToFileTree(
+            nullptr, [](mlir::Pass *pass, mlir::Operation *op) { return true; }, true, true, false,
+            intermediateIRSubDir);
     }
+
+    // Define pipeline passes with strings (mlir-opt Syntax)
+    std::string pipeline = "func.func(convert-linalg-to-affine-loops),"
+                           "expand-strided-metadata,"
+                           "lower-affine,"
+                           "convert-scf-to-cf,"
+                           "func.func(llvm-request-c-wrappers)," // XXX Be careful, to apply the same transformation to
+                                                                 // the kernel stub, as to the actual kernel
+                           "convert-arith-to-llvm,"
+                           "convert-math-to-llvm,"
+                           "convert-cf-to-llvm,"
+                           "finalize-memref-to-llvm,"
+                           "convert-func-to-llvm,"
+                           "canonicalize,"
+                           "reconcile-unrealized-casts";
+
+    // Use the pipeline parser to build the pass manager.
+    if (mlir::failed(mlir::parsePassPipeline(pipeline, pm)))
+    {
+        llvm::errs() << "Failed to parse pass pipeline: " << pipeline << "\n";
+        exit(1);
+    }
+
+    // Apply the pipeline
+    if (mlir::failed(pm.run(*module)))
+    {
+        llvm::errs() << "Failed to apply Passes\n";
+        exit(1);
+    }
+
+    llvm::outs() << "Successfully applied MLIR Passes to worker core module.\n";
 }
 
 void applyMLIRPipelineManagementCore(mlir::MLIRContext *mlirContextPtr, mlir::OwningOpRef<mlir::ModuleOp> &module,
                                      const std::string &intermediateIRDir)
 {
+    mlir::PassManager pm(mlirContextPtr);
+
     const std::string intermediateIRSubDir = intermediateIRDir + "/management_core";
     if (!intermediateIRDir.empty())
     {
@@ -148,7 +189,44 @@ void applyMLIRPipelineManagementCore(mlir::MLIRContext *mlirContextPtr, mlir::Ow
 
         module->print(outputFile);
         llvm::outs() << "Wrote management core module before lowering to: " << outputPath << "\n";
+
+        // Enable IR printing for the passmanager
+        (*mlirContextPtr).disableMultithreading();
+        pm.enableIRPrintingToFileTree(
+            nullptr, [](mlir::Pass *pass, mlir::Operation *op) { return true; }, true, true, false,
+            intermediateIRSubDir);
     }
+
+    // Define pipeline passes with strings (mlir-opt Syntax)
+    std::string pipeline = "func.func(convert-linalg-to-affine-loops),"
+                           "expand-strided-metadata,"
+                           "lower-affine,"
+                           "convert-scf-to-cf,"
+                           "func.func(llvm-request-c-wrappers)," // XXX Be careful, to apply the same transformation to
+                                                                 // the kernel stub, as to the actual kernel
+                           "convert-arith-to-llvm,"
+                           "convert-math-to-llvm,"
+                           "convert-cf-to-llvm,"
+                           "finalize-memref-to-llvm,"
+                           "convert-func-to-llvm,"
+                           "canonicalize,"
+                           "reconcile-unrealized-casts";
+
+    // Use the pipeline parser to build the pass manager.
+    if (mlir::failed(mlir::parsePassPipeline(pipeline, pm)))
+    {
+        llvm::errs() << "Failed to parse pass pipeline: " << pipeline << "\n";
+        exit(1);
+    }
+
+    // Apply the pipeline
+    if (mlir::failed(pm.run(*module)))
+    {
+        llvm::errs() << "Failed to apply Passes\n";
+        exit(1);
+    }
+
+    llvm::outs() << "Successfully applied MLIR Passes to management core module.\n";
 }
 
 std::unique_ptr<llvm::Module> convertMLIRToLLVMIR(mlir::MLIRContext *mlirContextPtr, llvm::LLVMContext *llvmContextPtr,
