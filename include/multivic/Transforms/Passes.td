@@ -38,4 +38,15 @@ def InsertExplicitDataMovements : Pass<"insert-explicit-data-movements", "::mlir
   let dependentDialects = ["::mlir::memref::MemRefDialect"];
 }
 
+def SplitModule : Pass<"split-module", "::mlir::ModuleOp"> {
+  let summary = "Split module into separate modules for host and worker cores.";
+  let description = [{
+    Splits the module into separate modules for host and worker cores.
+  }];
+
+  let constructor = "::mlir::multivic::createSplitModulePass()";
+
+  let dependentDialects = ["::mlir::func::FuncDialect"];
+}
+
 #endif // MULTIVIC_PASSES_TD
