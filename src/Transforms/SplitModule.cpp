@@ -33,7 +33,7 @@ struct SplitModulePass : public multivic::impl::SplitModuleBase<SplitModulePass>
         }
 
         // Create host and worker modules
-        auto hostMod = builder.create<ModuleOp>(topModule.getLoc(), "host_domain");
+        auto hostMod = builder.create<ModuleOp>(topModule.getLoc(), "management_domain");
         auto workerMod = builder.create<ModuleOp>(topModule.getLoc(), "worker_domain");
 
         // Process and move operations

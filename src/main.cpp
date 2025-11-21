@@ -69,17 +69,24 @@ int main(int argc, char **argv)
         mainFunc.setName("model");
     }
 
-    multivic::applyMLIRPipeline(&context, module, intermediateIRDir.getValue());
+    mlir::OwningOpRef<mlir::ModuleOp> workerCoresModule;
+    mlir::OwningOpRef<mlir::ModuleOp> managementCoreModule;
 
-    llvm::LLVMContext llvmContext;
-    std::unique_ptr<llvm::Module> llvmModulePtr = multivic::convertMLIRToLLVMIR(&context, &llvmContext, module);
+    multivic::applyMLIRPipelineWithSplit(&context, module, intermediateIRDir.getValue(), workerCoresModule,
+                                         managementCoreModule);
 
-    if (intermediateIRDir.getValue() != "")
-    {
-        multivic::writeLLVMIRToFile(*llvmModulePtr, intermediateIRDir.getValue() + "/module.ll");
-    }
+    multivic::applyMLIRPipelineWorkerCores(&context, workerCoresModule, intermediateIRDir.getValue());
+    multivic::applyMLIRPipelineManagementCore(&context, managementCoreModule, intermediateIRDir.getValue());
 
-    multivic::generateObjectFile(*llvmModulePtr, outputFilename, targetArch.getValue());
+    // llvm::LLVMContext llvmContext;
+    // std::unique_ptr<llvm::Module> llvmModulePtr = multivic::convertMLIRToLLVMIR(&context, &llvmContext, module);
+
+    // if (intermediateIRDir.getValue() != "")
+    // {
+    //     multivic::writeLLVMIRToFile(*llvmModulePtr, intermediateIRDir.getValue() + "/module.ll");
+    // }
+
+    // multivic::generateObjectFile(*llvmModulePtr, outputFilename, targetArch.getValue());
 
     return 0;
 }

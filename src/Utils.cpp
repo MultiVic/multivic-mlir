@@ -6,6 +6,7 @@
 
 #include "mlir/Dialect/Bufferization/Transforms/Passes.h"
 #include "mlir/Dialect/Func/IR/FuncOps.h"
+#include "mlir/IR/BuiltinOps.h"
 #include "mlir/Pass/PassManager.h"
 #include "mlir/Pass/PassRegistry.h"
 
@@ -27,8 +28,10 @@
 
 namespace multivic
 {
-void applyMLIRPipeline(mlir::MLIRContext *mlirContextPtr, mlir::OwningOpRef<mlir::ModuleOp> &module,
-                       const std::string &intermediateIRDir)
+void applyMLIRPipelineWithSplit(mlir::MLIRContext *mlirContextPtr, mlir::OwningOpRef<mlir::ModuleOp> &module,
+                                const std::string &intermediateIRDir,
+                                mlir::OwningOpRef<mlir::ModuleOp> &workerCoresModule,
+                                mlir::OwningOpRef<mlir::ModuleOp> &managementCoreModule)
 {
     mlirContextPtr->loadDialect<mlir::multivic::MultiVicDialect>();
 
@@ -50,20 +53,8 @@ void applyMLIRPipeline(mlir::MLIRContext *mlirContextPtr, mlir::OwningOpRef<mlir
                            "outline-worker-core-computations,"
                            "one-shot-bufferize{bufferize-function-boundaries},"
                            "func.func(insert-explicit-data-movements),"
-                           "buffer-results-to-out-params{hoist-static-allocs=true}";
-
-    //    "func.func(convert-linalg-to-affine-loops),"
-    //    "expand-strided-metadata,"
-    //    "lower-affine,"
-    //    "convert-scf-to-cf,"
-    //    "func.func(llvm-request-c-wrappers),"
-    //    "convert-arith-to-llvm,"
-    //    "convert-math-to-llvm,"
-    //    "convert-cf-to-llvm,"
-    //    "finalize-memref-to-llvm,"
-    //    "convert-func-to-llvm,"
-    //    "canonicalize,"
-    //    "reconcile-unrealized-casts";
+                           "buffer-results-to-out-params{hoist-static-allocs=true},"
+                           "split-module";
 
     // Use the pipeline parser to build the pass manager.
     if (mlir::failed(mlir::parsePassPipeline(pipeline, pm)))
@@ -72,27 +63,92 @@ void applyMLIRPipeline(mlir::MLIRContext *mlirContextPtr, mlir::OwningOpRef<mlir
         exit(1);
     }
 
-    // pm.addNestedPass<mlir::func::FuncOp>(mlir::multivic::createMarkWorkerCoreComputationsPass());
-    // pm.addPass(mlir::multivic::createOutlineWorkerCoreComputationsPass());
-
-    // mlir::bufferization::OneShotBufferizePassOptions bufferizeOptions;
-    // bufferizeOptions.bufferizeFunctionBoundaries = true;
-    // pm.addPass(mlir::bufferization::createOneShotBufferizePass(bufferizeOptions));
-
-    // pm.addNestedPass<mlir::func::FuncOp>(mlir::multivic::createInsertExplicitDataMovementsPass());
-
-    // mlir::bufferization::BufferResultsToOutParamsPassOptions bufferResultsToOutParamsOptions;
-    // bufferResultsToOutParamsOptions.hoistStaticAllocs = true;
-
-    // pm.addPass(mlir::bufferization::createBufferResultsToOutParamsPass(bufferResultsToOutParamsOptions));
-
-    // Apply the pass
+    // Apply the pipeline
     if (mlir::failed(pm.run(*module)))
     {
         llvm::errs() << "Failed to apply Passes\n";
         exit(1);
     }
-    llvm::outs() << "Successfully applied MLIR Passes.\n";
+    llvm::outs() << "Successfully applied MLIR Passes and splitted the module in worker and management parts.\n";
+
+    mlir::ModuleOp managementDomain;
+    mlir::ModuleOp workerDomain;
+
+    for (auto &op : module->getBody()->getOperations())
+    {
+        if (auto mod = mlir::dyn_cast<mlir::ModuleOp>(op))
+        {
+            if (mod.getName() == "worker_domain")
+            {
+                workerDomain = mod;
+            }
+            if (mod.getName() == "management_domain")
+            {
+                managementDomain = mod;
+            }
+        }
+    }
+
+    if (!workerDomain || !managementDomain)
+    {
+        llvm::errs() << "Failed to split the module into worker and management domains.\n";
+        exit(1);
+    }
+
+    workerCoresModule = workerDomain.clone();
+    managementCoreModule = managementDomain.clone();
+}
+
+void applyMLIRPipelineWorkerCores(mlir::MLIRContext *mlirContextPtr, mlir::OwningOpRef<mlir::ModuleOp> &module,
+                                  const std::string &intermediateIRDir)
+{
+    const std::string intermediateIRSubDir = intermediateIRDir + "/worker_cores";
+    if (!intermediateIRDir.empty())
+    {
+        if (std::error_code ec = llvm::sys::fs::create_directories(intermediateIRSubDir))
+        {
+            llvm::errs() << "Failed to create worker cores directory: " << ec.message() << "\n";
+            exit(1);
+        }
+
+        const std::string outputPath = intermediateIRSubDir + "/worker_cores_input_module.mlir";
+        std::error_code fileError;
+        llvm::raw_fd_ostream outputFile(outputPath, fileError, llvm::sys::fs::OpenFlags::OF_None);
+        if (fileError)
+        {
+            llvm::errs() << "Failed to open worker cores file: " << fileError.message() << "\n";
+            exit(1);
+        }
+
+        module->print(outputFile);
+        llvm::outs() << "Wrote worker cores module before lowering to: " << outputPath << "\n";
+    }
+}
+
+void applyMLIRPipelineManagementCore(mlir::MLIRContext *mlirContextPtr, mlir::OwningOpRef<mlir::ModuleOp> &module,
+                                     const std::string &intermediateIRDir)
+{
+    const std::string intermediateIRSubDir = intermediateIRDir + "/management_core";
+    if (!intermediateIRDir.empty())
+    {
+        if (std::error_code ec = llvm::sys::fs::create_directories(intermediateIRSubDir))
+        {
+            llvm::errs() << "Failed to create management core directory: " << ec.message() << "\n";
+            exit(1);
+        }
+
+        const std::string outputPath = intermediateIRSubDir + "/management_core_input_module.mlir";
+        std::error_code fileError;
+        llvm::raw_fd_ostream outputFile(outputPath, fileError, llvm::sys::fs::OpenFlags::OF_None);
+        if (fileError)
+        {
+            llvm::errs() << "Failed to open management core file: " << fileError.message() << "\n";
+            exit(1);
+        }
+
+        module->print(outputFile);
+        llvm::outs() << "Wrote management core module before lowering to: " << outputPath << "\n";
+    }
 }
 
 std::unique_ptr<llvm::Module> convertMLIRToLLVMIR(mlir::MLIRContext *mlirContextPtr, llvm::LLVMContext *llvmContextPtr,
