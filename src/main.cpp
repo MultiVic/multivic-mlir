@@ -1,4 +1,5 @@
 #include "multivic/Dialect/MultiVicDialect.h"
+#include "multivic/MLIRPipelines.h"
 #include "multivic/Transforms/Passes.h"
 #include "multivic/Utils.h"
 
@@ -72,11 +73,11 @@ int main(int argc, char **argv)
     mlir::OwningOpRef<mlir::ModuleOp> workerCoresModule;
     mlir::OwningOpRef<mlir::ModuleOp> managementCoreModule;
 
-    multivic::applyMLIRPipelineWithSplit(&context, module, intermediateIRDir.getValue(), workerCoresModule,
-                                         managementCoreModule);
+    MLIRPipelines mlirPipelines(&context, intermediateIRDir.getValue());
 
-    multivic::applyMLIRPipelineWorkerCores(&context, workerCoresModule, intermediateIRDir.getValue());
-    multivic::applyMLIRPipelineManagementCore(&context, managementCoreModule, intermediateIRDir.getValue());
+    mlirPipelines.applyMLIRPipelineWithSplit(module, workerCoresModule, managementCoreModule);
+    mlirPipelines.applyMLIRPipelineWorkerCores(workerCoresModule);
+    mlirPipelines.applyMLIRPipelineManagementCore(managementCoreModule);
 
     // llvm::LLVMContext llvmContext;
     // std::unique_ptr<llvm::Module> llvmModulePtr = multivic::convertMLIRToLLVMIR(&context, &llvmContext, module);

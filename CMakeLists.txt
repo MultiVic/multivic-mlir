@@ -43,6 +43,7 @@ file(GLOB SRC_FILES_DIALECTS "src/Dialect/*.cpp")
 add_executable(mvm_compile 
   src/main.cpp
   src/Utils.cpp
+  src/MLIRPipelines.cpp
   ${SRC_FILES_TRANSFORMS}
   ${SRC_FILES_DIALECTS}
 )

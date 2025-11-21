@@ -1,0 +1,193 @@
+#include "multivic/MLIRPipelines.h"
+
+#include "mlir/Pass/PassManager.h"
+#include "mlir/Pass/PassRegistry.h"
+#include "multivic/Dialect/MultiVicDialect.h"
+#include "multivic/MLIRPipelines.h"
+#include "llvm/Support/FileSystem.h"
+
+MLIRPipelines::MLIRPipelines(mlir::MLIRContext *mlirContextPtr, const std::string &intermediateIRDir)
+    : mlirContextPtr(mlirContextPtr), intermediateIRDir(intermediateIRDir)
+{
+    enableIntermediateIRFileOutput = !intermediateIRDir.empty();
+
+    if (enableIntermediateIRFileOutput)
+    {
+        llvm::outs() << "Intermediate IR file output enabled. Disabling multithreading for pass managers.\n";
+        (*mlirContextPtr).disableMultithreading();
+    }
+}
+
+void MLIRPipelines::applyMLIRPipelineWithSplit(mlir::OwningOpRef<mlir::ModuleOp> &module,
+                                               mlir::OwningOpRef<mlir::ModuleOp> &workerCoresModule,
+                                               mlir::OwningOpRef<mlir::ModuleOp> &managementCoreModule)
+{
+    mlir::PassManager pm(mlirContextPtr);
+    mlirContextPtr->loadDialect<mlir::multivic::MultiVicDialect>();
+
+    if (enableIntermediateIRFileOutput)
+    {
+        std::string irSubdir = intermediateIRDir + "/initial";
+        writeMLIRModuleToFile(*module, irSubdir, "input.mlir");
+        pm.enableIRPrintingToFileTree(
+            nullptr, [](mlir::Pass *pass, mlir::Operation *op) { return true; }, true, true, false, irSubdir);
+    }
+
+    std::string pipelineStr = "cse,"
+                              "func.func(stablehlo-legalize-to-linalg),"
+                              "func.func(linalg-fuse-elementwise-ops),"
+                              "func.func(mark-worker-core-computations),"
+                              "outline-worker-core-computations,"
+                              "one-shot-bufferize{bufferize-function-boundaries},"
+                              "func.func(insert-explicit-data-movements),"
+                              "buffer-results-to-out-params{hoist-static-allocs=true},"
+                              "split-module";
+
+    // Parse pipeline
+    if (mlir::failed(mlir::parsePassPipeline(pipelineStr, pm)))
+    {
+        llvm::errs() << "Failed to parse pass pipeline: " << pipelineStr << "\n";
+        exit(1);
+    }
+
+    // Apply the pipeline
+    if (mlir::failed(pm.run(*module)))
+    {
+        llvm::errs() << "Failed to apply Passes\n";
+        exit(1);
+    }
+
+    mlir::ModuleOp managementDomain;
+    mlir::ModuleOp workerDomain;
+
+    for (auto &op : module->getBody()->getOperations())
+    {
+        if (auto mod = mlir::dyn_cast<mlir::ModuleOp>(op))
+        {
+            if (mod.getName() == "worker_domain")
+            {
+                workerDomain = mod;
+            }
+            if (mod.getName() == "management_domain")
+            {
+                managementDomain = mod;
+            }
+        }
+    }
+
+    if (!workerDomain || !managementDomain)
+    {
+        llvm::errs() << "Failed to split the module into worker and management domains.\n";
+        exit(1);
+    }
+
+    workerCoresModule = workerDomain.clone();
+    managementCoreModule = managementDomain.clone();
+
+    llvm::outs() << "Successfully applied MLIR Passes and splitted the module in worker and management parts.\n";
+}
+
+void MLIRPipelines::applyMLIRPipelineWorkerCores(mlir::OwningOpRef<mlir::ModuleOp> &module)
+{
+    mlir::PassManager pm(mlirContextPtr);
+    if (enableIntermediateIRFileOutput)
+    {
+        std::string irSubdir = intermediateIRDir + "/worker_cores";
+        writeMLIRModuleToFile(*module, irSubdir, "input_worker_cores.mlir");
+        pm.enableIRPrintingToFileTree(
+            nullptr, [](mlir::Pass *pass, mlir::Operation *op) { return true; }, true, true, false, irSubdir);
+    }
+
+    // Define pipeline passes with strings (mlir-opt Syntax)
+    std::string pipeline = "func.func(convert-linalg-to-affine-loops),"
+                           "expand-strided-metadata,"
+                           "lower-affine,"
+                           "convert-scf-to-cf,"
+                           "func.func(llvm-request-c-wrappers)," // XXX Be careful, to apply the same transformation to
+                                                                 // the kernel stub, as to the actual kernel
+                           "convert-arith-to-llvm,"
+                           "convert-math-to-llvm,"
+                           "convert-cf-to-llvm,"
+                           "finalize-memref-to-llvm,"
+                           "convert-func-to-llvm,"
+                           "canonicalize,"
+                           "reconcile-unrealized-casts";
+    // Parse pipeline
+    if (mlir::failed(mlir::parsePassPipeline(pipeline, pm)))
+    {
+        llvm::errs() << "Failed to parse pass pipeline: " << pipeline << "\n";
+        exit(1);
+    }
+
+    // Apply the pipeline
+    if (mlir::failed(pm.run(*module)))
+    {
+        llvm::errs() << "Failed to apply Passes\n";
+        exit(1);
+    }
+
+    llvm::outs() << "Successfully applied MLIR Passes for Worker Cores.\n";
+}
+
+void MLIRPipelines::applyMLIRPipelineManagementCore(mlir::OwningOpRef<mlir::ModuleOp> &module)
+{
+    mlir::PassManager pm(mlirContextPtr);
+    if (enableIntermediateIRFileOutput)
+    {
+        std::string irSubdir = intermediateIRDir + "/management_core";
+        writeMLIRModuleToFile(*module, irSubdir, "input_management_core.mlir");
+        pm.enableIRPrintingToFileTree(
+            nullptr, [](mlir::Pass *pass, mlir::Operation *op) { return true; }, true, true, false, irSubdir);
+    }
+
+    // Define pipeline passes with strings (mlir-opt Syntax)
+    std::string pipeline = "func.func(convert-linalg-to-affine-loops),"
+                           "expand-strided-metadata,"
+                           "lower-affine,"
+                           "convert-scf-to-cf,"
+                           "func.func(llvm-request-c-wrappers)," // XXX Be careful, to apply the same transformation to
+                                                                 // the kernel stub, as to the actual kernel
+                           "convert-arith-to-llvm,"
+                           "convert-math-to-llvm,"
+                           "convert-cf-to-llvm,"
+                           "finalize-memref-to-llvm,"
+                           "convert-func-to-llvm,"
+                           "canonicalize,"
+                           "reconcile-unrealized-casts";
+    // Parse pipeline
+    if (mlir::failed(mlir::parsePassPipeline(pipeline, pm)))
+    {
+        llvm::errs() << "Failed to parse pass pipeline: " << pipeline << "\n";
+        exit(1);
+    }
+
+    // Apply the pipeline
+    if (mlir::failed(pm.run(*module)))
+    {
+        llvm::errs() << "Failed to apply Passes\n";
+        exit(1);
+    }
+
+    llvm::outs() << "Successfully applied MLIR Passes for Management Core.\n";
+}
+
+void MLIRPipelines::writeMLIRModuleToFile(const mlir::ModuleOp &module, const std::string &subDir,
+                                          const std::string &filename)
+{
+    if (std::error_code ec = llvm::sys::fs::create_directories(subDir))
+    {
+        llvm::errs() << "Failed to create " << subDir << " directory: " << ec.message() << "\n";
+        exit(1);
+    }
+
+    const std::string outputPath = subDir + "/" + filename;
+    std::error_code fileError;
+    llvm::raw_fd_ostream outputFile(outputPath, fileError, llvm::sys::fs::OpenFlags::OF_None);
+    if (fileError)
+    {
+        llvm::errs() << "Failed to open file " << outputPath << ": " << fileError.message() << "\n";
+        exit(1);
+    }
+
+    module->print(outputFile);
+}
