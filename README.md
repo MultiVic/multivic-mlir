@@ -16,39 +16,30 @@ cmake --build build/
 
 ## Use the compiler
 ```bash
-./build/mvm_compile <input_file>
+./build/mvm_compile <options> <input_file (stablehlo)>
 ```
 
-- Use the `--intermediate-ir-dir=<dir>` option to dump the IR after each pass into the specified directory. Useful to see the effect of each pass.
-- Use the `-debug-only=dialect-conversion` option to see debug output from the dialect conversion passes. Useful if a conversion fails.
+### CLI Options
+- `--intermediate-ir-dir=<dir>`: Dump the IR after each pass into the specified directory. As a side effect, multithreading of mvm_compile is disabled, to enable the generation of intermediate IRs.
+- `-o`: Output path and filename for the generated object file. **Required.**
+- `--target=<target>`: Specify the target architecture for code generation. Supported targets are `host` (default) and `riscv32-baremetal`.
 
-## Dialects
-Current Plan:
-- ONNX-MLIR
-- StableHLO
-    - Optimization Pass: stablehlo-target-independent-optimization (https://openxla.org/stablehlo/generated/stablehlo_optimization_passes?hl=en)
-    - Lowering Pass: stablehlo-legalize-to-linalg (https://openxla.org/stablehlo/generated/stablehlo_linalg_passes?hl=en)
-- linalg
-    - Optimization passes:
-        - linalg-fuse-elementwise-ops: Fuse elementwise operations into their producers or consumers.
-        - linalg-tile: Break down a large operation into a loop of smaller operations. Need to provide tile sizes.
-    - Lowering pass:
-        - convert-linalg-to-vector: Rewrite linalg operations to vector operations. Data movement is converted to vector.transfer operations.
-- vector
-- Refinement to riscv_v
-- llvm
 
-### Minimal set of dialects and passes for a end-to-end example
-- Dialects:
-    - StableHLO
-    - linalg
-    - memref
-    - scf/cf
-    - llvm
+## Lowering Pipeline
 
-- Passes:
-    - stablehlo-legalize-to-linalg
-    - convert-linalg-to-loops
-    - one-shot-bufferize (tensor -> memref)
-    - convert-scf-to-cf (scf.loop -> CFG of basic blocks and branches)
-    - (Collection of of passes to lower remaining dialects (func, cf, arith, memref) to llvm)
+1. Input Dialect: StableHLO, Lower to linalg on Tensors
+2. Use custom multivic dialect and transformation passes to split computations from data movement
+3. Bufferize to linalg on memref
+4. Lower to LLVM Dialect, consists of multiple steps:
+    - linalg to affine loops
+    - affine to scf (structured control flow)
+    - scf to cf
+    - request-c-wrappers
+    - arith to llvm
+    - math to llvm
+    - cf to llvm
+    - memref to llvm
+    - canonicalize
+
+5. After exiting the MLIR framework in the llvm dialect, convert to LLVM IR.
+6. Use LLVM to generate target-specific object code.
