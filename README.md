@@ -22,7 +22,7 @@ cmake --build build/
 ### CLI Options
 - `--intermediate-ir-dir=<dir>`: Dump the IR after each pass into the specified directory. As a side effect, multithreading of mvm_compile is disabled, to enable the generation of intermediate IRs.
 - `-o`: Output path and filename for the generated object file. **Required.**
-- `--target=<target>`: Specify the target architecture for code generation. Supported targets are `host` (default) and `riscv32-baremetal`.
+- `--target=<target>`: Specify the target architecture for code generation. Supported targets are `host` (default), `riscv32-baremetal` and `multivic`. `multivic` enables all the hardware specific compilations. The other targets compile for single-core execution and are only for testing purposes.
 
 
 ## Lowering Pipeline
