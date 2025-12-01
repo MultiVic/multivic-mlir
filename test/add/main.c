@@ -1,19 +1,7 @@
+#include "add_op_manifest.h"
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
-
-struct MemRefDescriptor4D
-{
-    void *allocatedPtr;
-    void *alignedPtr;
-    int64_t offset;
-    int64_t sizes[4];
-    int64_t strides[4];
-};
-
-// Declare the function signature from the compiled MLIR object file.
-extern void _mlir_ciface_model(struct MemRefDescriptor4D *in1, struct MemRefDescriptor4D *in2,
-                               struct MemRefDescriptor4D *out);
 
 int main()
 {
@@ -34,26 +22,24 @@ int main()
     }
 
     // Create MemRef descriptors
-    struct MemRefDescriptor4D input1_desc = {
-        .allocatedPtr = input_data1,
-        .alignedPtr = input_data1,
-        .offset = 0,
-        .sizes = {shape[0], shape[1], shape[2], shape[3]},
-        .strides = {shape[1] * shape[2] * shape[3], shape[2] * shape[3], shape[3], 1}};
+    MemRefDescriptor input1_desc = {.allocatedPtr = input_data1,
+                                    .alignedPtr = input_data1,
+                                    .offset = 0,
+                                    .sizes = {shape[0], shape[1], shape[2], shape[3]},
+                                    .strides = {shape[1] * shape[2] * shape[3], shape[2] * shape[3], shape[3], 1}};
 
-    struct MemRefDescriptor4D input2_desc = {
-        .allocatedPtr = input_data2,
-        .alignedPtr = input_data2,
-        .offset = 0,
-        .sizes = {shape[0], shape[1], shape[2], shape[3]},
-        .strides = {shape[1] * shape[2] * shape[3], shape[2] * shape[3], shape[3], 1}};
+    MemRefDescriptor input2_desc = {.allocatedPtr = input_data2,
+                                    .allocatedPtr = input_data2,
+                                    .alignedPtr = input_data2,
+                                    .offset = 0,
+                                    .sizes = {shape[0], shape[1], shape[2], shape[3]},
+                                    .strides = {shape[1] * shape[2] * shape[3], shape[2] * shape[3], shape[3], 1}};
 
-    struct MemRefDescriptor4D output_desc = {
-        .allocatedPtr = output_data,
-        .alignedPtr = output_data,
-        .offset = 0,
-        .sizes = {shape[0], shape[1], shape[2], shape[3]},
-        .strides = {shape[1] * shape[2] * shape[3], shape[2] * shape[3], shape[3], 1}};
+    MemRefDescriptor output_desc = {.allocatedPtr = output_data,
+                                    .alignedPtr = output_data,
+                                    .offset = 0,
+                                    .sizes = {shape[0], shape[1], shape[2], shape[3]},
+                                    .strides = {shape[1] * shape[2] * shape[3], shape[2] * shape[3], shape[3], 1}};
 
     printf("Host program: Calling compiled function 'model'...\n");
     _mlir_ciface_model(&input1_desc, &input2_desc, &output_desc);

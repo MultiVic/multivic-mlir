@@ -71,41 +71,36 @@ def to_c_type(numpy_dtype):
     return dtype_map.get(str(numpy_dtype), 'unknown_t')
 
 
-def export_weights_and_manifest(named_parameters_iterator, filename_prefix, input_shape=None, output_shape=None):
+def export_weights_and_manifest(named_parameters_iterator, filename_prefix, input_shape, output_shape, num_inputs):
     weights_list = list(named_parameters_iterator)
 
-    if not weights_list:
-        print("Model has no weights to export.")
-        return
-    
-    manifest_entries = []
     current_offset = 0
-    max_dims = 0 # To track the maximum number of dimensions
+    max_dims = max(len(input_shape), len(output_shape)) # To track the maximum number of dimensions
+    manifest_entries = []
 
-    sorted_weight_keys = sorted(weights_list, key=lambda x: x[0])
+    if weights_list:
+        # Write the weights as a binary blob
+        with open(f"{filename_prefix}_weights.bin", "wb") as f_weight_bin:
+            for key, tensor in weights_list:
 
-    # Write the weights as a binary blob
-    with open(f"{filename_prefix}_weights.bin", "wb") as f_weight_bin:
-        for key, tensor in sorted_weight_keys:
+                tensor_np = tensor.cpu().detach().numpy()
+                tensor_bytes = tensor_np.tobytes()
+                f_weight_bin.write(tensor_bytes)
 
-            tensor_np = tensor.cpu().detach().numpy()
-            tensor_bytes = tensor_np.tobytes()
-            f_weight_bin.write(tensor_bytes)
+                shape = list(tensor_np.shape)
+                dtype = to_c_type(tensor_np.dtype)
 
-            shape = list(tensor_np.shape)
-            dtype = to_c_type(tensor_np.dtype)
+                manifest_entries.append({
+                    "name": key,
+                    "shape": shape,
+                    "num_dims": len(shape),
+                    "dtype": dtype,
+                    "offset": current_offset,
+                    "size": len(tensor_bytes)
+                })
 
-            manifest_entries.append({
-                "name": key,
-                "shape": shape,
-                "num_dims": len(shape),
-                "dtype": dtype,
-                "offset": current_offset,
-                "size": len(tensor_bytes)
-            })
-
-            current_offset += len(tensor_bytes)
-            max_dims = max(max_dims, len(shape))
+                current_offset += len(tensor_bytes)
+                max_dims = max(max_dims, len(shape))
 
 
     # Write the manifest header file
@@ -124,13 +119,11 @@ def export_weights_and_manifest(named_parameters_iterator, filename_prefix, inpu
         f_header.write(f"#define MAX_DIMS {max_dims}\n\n")
 
         # Write input and output tensor shapes
-        if input_shape is not None:
-            input_shape_str = ", ".join(map(str, input_shape))
-            f_header.write(f"size_t input_shape[{max_dims or 1}] = {{{input_shape_str}}};\n\n")
 
-        if output_shape is not None:
-            output_shape_str = ", ".join(map(str, output_shape))
-            f_header.write(f"size_t output_shape[{max_dims or 1}] = {{{output_shape_str}}};\n\n")
+        input_shape_str = ", ".join(map(str, input_shape))
+        f_header.write(f"size_t input_shape[{max_dims}] = {{{input_shape_str}}};\n")
+        output_shape_str = ", ".join(map(str, output_shape))
+        f_header.write(f"size_t output_shape[{max_dims}] = {{{output_shape_str}}};\n\n")
 
         f_header.write(f"// Total size of the weight blob in bytes.\n")
         f_header.write(f"#define TOTAL_WEIGHTS_SIZE {total_weights_size}\n\n")
@@ -142,7 +135,7 @@ def export_weights_and_manifest(named_parameters_iterator, filename_prefix, inpu
         f_header.write("    size_t      offset;        // Byte offset from the start of the binary blob\n")
         f_header.write("    size_t      size_bytes;    // Total size of the tensor in bytes\n")
         f_header.write("    int         num_dims;      // The number of dimensions (rank of the tensor)\n")
-        f_header.write(f"    size_t      shape[{max_dims or 1}];      // The shape of the tensor\n")
+        f_header.write(f"    size_t      shape[{max_dims}];      // The shape of the tensor\n")
         f_header.write("} TensorInfo;\n\n")
 
         f_header.write(f"#define NUM_MODEL_TENSORS {len(manifest_entries)}\n\n")
@@ -162,6 +155,26 @@ def export_weights_and_manifest(named_parameters_iterator, filename_prefix, inpu
                 f_header.write("\n")
 
         f_header.write("};\n\n")
+
+        f_header.write("typedef struct {\n")
+        f_header.write("    void *allocatedPtr;\n")
+        f_header.write("    void *alignedPtr;\n")
+        f_header.write("    size_t offset;\n")
+        f_header.write(f"    size_t sizes[{max_dims}];\n")
+        f_header.write(f"    size_t strides[{max_dims}];\n")
+        f_header.write("} MemRefDescriptor;\n\n")
+
+        model_parameters_str = ""
+        for i, entry in enumerate(manifest_entries):
+            model_parameters_str += f"MemRefDescriptor *{entry['name'].replace('.', '_')}, "
+        # Add all input tensors
+        for i in range(num_inputs):
+            model_parameters_str += f"MemRefDescriptor *input{i+1}, "
+        # Add single output tensor
+        model_parameters_str += "MemRefDescriptor *output"
+
+        f_header.write(f"extern void _mlir_ciface_model({model_parameters_str});\n\n")
+
         f_header.write(f"#endif // {header_guard}\n")
 
 
@@ -174,16 +187,17 @@ def export_model_as_stablehlo(model, sample_input, filename_prefix):
     # Get input and output shapes
     with torch.no_grad():
         if isinstance(sample_input, tuple):
+            num_inputs = len(sample_input)
             output = model(*sample_input)
-            # TODO only supports one input tensor and one output tensor for now
-            input_shape = list(sample_input[0].shape)
+            input_shape = list(sample_input[0].shape)  # still using first input shape
         else:
+            num_inputs = 1
             output = model(sample_input)
             input_shape = list(sample_input.shape)
         
         output_shape = list(output.shape) if hasattr(output, 'shape') else None
 
-    export_weights_and_manifest(model.named_parameters(), filename_prefix, input_shape, output_shape)
+    export_weights_and_manifest(model.named_parameters(), filename_prefix, input_shape, output_shape, num_inputs)
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Create sample StableHLO files from PyTorch models.")
