@@ -29,7 +29,9 @@ static llvm::cl::opt<multivic::TargetArchEnum> targetArch(
     "target", llvm::cl::desc("Specify the target architecture"),
     llvm::cl::values(clEnumValN(multivic::TargetArchEnum::HOST, "host", "Generate code for x86_64 host (default)"),
                      clEnumValN(multivic::TargetArchEnum::RISCV32_BAREMETAL, "riscv32-baremetal",
-                                "Generate code for RISC-V 32-bit bare metal")),
+                                "Generate code for RISC-V 32-bit single core bare metal"),
+                     clEnumValN(multivic::TargetArchEnum::MULTIVIC, "multivic",
+                                "Generate code for MultiVic architecture")),
     llvm::cl::init(multivic::TargetArchEnum::HOST));
 
 int main(int argc, char **argv)
@@ -70,24 +72,31 @@ int main(int argc, char **argv)
         mainFunc.setName("model");
     }
 
-    mlir::OwningOpRef<mlir::ModuleOp> workerCoresModule;
-    mlir::OwningOpRef<mlir::ModuleOp> managementCoreModule;
-
     MLIRPipelines mlirPipelines(&context, intermediateIRDir.getValue());
 
-    mlirPipelines.applyMLIRPipelineWithSplit(module, workerCoresModule, managementCoreModule);
-    mlirPipelines.applyMLIRPipelineWorkerCores(workerCoresModule);
-    mlirPipelines.applyMLIRPipelineManagementCore(managementCoreModule);
+    if (targetArch == multivic::TargetArchEnum::MULTIVIC)
+    {
+        mlir::OwningOpRef<mlir::ModuleOp> workerCoresModule;
+        mlir::OwningOpRef<mlir::ModuleOp> managementCoreModule;
 
-    // llvm::LLVMContext llvmContext;
-    // std::unique_ptr<llvm::Module> llvmModulePtr = multivic::convertMLIRToLLVMIR(&context, &llvmContext, module);
+        mlirPipelines.applyMLIRPipelineWithSplit(module, workerCoresModule, managementCoreModule);
+        mlirPipelines.applyMLIRPipelineWorkerCores(workerCoresModule);
+        mlirPipelines.applyMLIRPipelineManagementCore(managementCoreModule);
+    }
+    else
+    {
+        mlirPipelines.applyMLIRPipelineSingleCore(module);
 
-    // if (intermediateIRDir.getValue() != "")
-    // {
-    //     multivic::writeLLVMIRToFile(*llvmModulePtr, intermediateIRDir.getValue() + "/module.ll");
-    // }
+        llvm::LLVMContext llvmContext;
+        std::unique_ptr<llvm::Module> llvmModulePtr = multivic::convertMLIRToLLVMIR(&context, &llvmContext, module);
 
-    // multivic::generateObjectFile(*llvmModulePtr, outputFilename, targetArch.getValue());
+        if (intermediateIRDir.getValue() != "")
+        {
+            multivic::writeLLVMIRToFile(*llvmModulePtr, intermediateIRDir.getValue() + "/module.ll");
+        }
+
+        multivic::generateObjectFile(*llvmModulePtr, outputFilename, targetArch.getValue());
+    }
 
     return 0;
 }

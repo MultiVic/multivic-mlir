@@ -9,7 +9,8 @@ namespace multivic
 enum TargetArchEnum
 {
     HOST,
-    RISCV32_BAREMETAL
+    RISCV32_BAREMETAL,
+    MULTIVIC
 };
 
 std::unique_ptr<llvm::Module> convertMLIRToLLVMIR(mlir::MLIRContext *mlirContextPtr, llvm::LLVMContext *llvmContextPtr,

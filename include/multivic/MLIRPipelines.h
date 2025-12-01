@@ -10,6 +10,7 @@ class MLIRPipelines
                                     mlir::OwningOpRef<mlir::ModuleOp> &managementCoreModule);
     void applyMLIRPipelineWorkerCores(mlir::OwningOpRef<mlir::ModuleOp> &module);
     void applyMLIRPipelineManagementCore(mlir::OwningOpRef<mlir::ModuleOp> &module);
+    void applyMLIRPipelineSingleCore(mlir::OwningOpRef<mlir::ModuleOp> &module);
 
   private:
     mlir::MLIRContext *mlirContextPtr;

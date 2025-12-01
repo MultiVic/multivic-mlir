@@ -191,3 +191,50 @@ void MLIRPipelines::writeMLIRModuleToFile(const mlir::ModuleOp &module, const st
 
     module->print(outputFile);
 }
+
+void MLIRPipelines::applyMLIRPipelineSingleCore(mlir::OwningOpRef<mlir::ModuleOp> &module)
+{
+    mlir::PassManager pm(mlirContextPtr);
+    if (enableIntermediateIRFileOutput)
+    {
+        std::string irSubdir = intermediateIRDir + "/single_core";
+        writeMLIRModuleToFile(*module, irSubdir, "input.mlir");
+        pm.enableIRPrintingToFileTree(
+            nullptr, [](mlir::Pass *pass, mlir::Operation *op) { return true; }, true, true, false, irSubdir);
+    }
+
+    // Define pipeline passes with strings (mlir-opt Syntax)
+    std::string pipeline = "cse,"
+                           "func.func(stablehlo-legalize-to-linalg),"
+                           "func.func(linalg-fuse-elementwise-ops),"
+                           "one-shot-bufferize{bufferize-function-boundaries},"
+                           "buffer-results-to-out-params{hoist-static-allocs=true},"
+                           "func.func(convert-linalg-to-affine-loops),"
+                           "expand-strided-metadata,"
+                           "lower-affine,"
+                           "convert-scf-to-cf,"
+                           "func.func(llvm-request-c-wrappers),"
+                           "convert-arith-to-llvm,"
+                           "convert-math-to-llvm,"
+                           "convert-cf-to-llvm,"
+                           "finalize-memref-to-llvm,"
+                           "convert-func-to-llvm,"
+                           "canonicalize,"
+                           "reconcile-unrealized-casts";
+
+    // Parse pipeline
+    if (mlir::failed(mlir::parsePassPipeline(pipeline, pm)))
+    {
+        llvm::errs() << "Failed to parse pass pipeline: " << pipeline << "\n";
+        exit(1);
+    }
+
+    // Apply the pipeline
+    if (mlir::failed(pm.run(*module)))
+    {
+        llvm::errs() << "Failed to apply Passes\n";
+        exit(1);
+    }
+
+    llvm::outs() << "Successfully applied MLIR Passes for Single Core Target.\n";
+}
