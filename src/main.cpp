@@ -1,4 +1,6 @@
-#include "multivic/Passes.h"
+#include "multivic/Dialect/MultiVicDialect.h"
+#include "multivic/MLIRPipelines.h"
+#include "multivic/Transforms/Passes.h"
 #include "multivic/Utils.h"
 
 #include "mlir/Dialect/Func/IR/FuncOps.h"
@@ -27,7 +29,9 @@ static llvm::cl::opt<multivic::TargetArchEnum> targetArch(
     "target", llvm::cl::desc("Specify the target architecture"),
     llvm::cl::values(clEnumValN(multivic::TargetArchEnum::HOST, "host", "Generate code for x86_64 host (default)"),
                      clEnumValN(multivic::TargetArchEnum::RISCV32_BAREMETAL, "riscv32-baremetal",
-                                "Generate code for RISC-V 32-bit bare metal")),
+                                "Generate code for RISC-V 32-bit single core bare metal"),
+                     clEnumValN(multivic::TargetArchEnum::MULTIVIC, "multivic",
+                                "Generate code for MultiVic architecture")),
     llvm::cl::init(multivic::TargetArchEnum::HOST));
 
 int main(int argc, char **argv)
@@ -42,9 +46,12 @@ int main(int argc, char **argv)
     // necessary
     mlir::registerAllDialects(registry);
     mlir::stablehlo::registerAllDialects(registry);
+    registry.insert<mlir::multivic::MultiVicDialect>();
 
     mlir::registerAllPasses();
     mlir::stablehlo::registerStablehloLinalgTransformsPasses();
+
+    mlir::multivic::registerMultivicPasses();
 
     context.appendDialectRegistry(registry);
     context.loadAllAvailableDialects();
@@ -65,17 +72,31 @@ int main(int argc, char **argv)
         mainFunc.setName("model");
     }
 
-    multivic::applyMLIRPipeline(&context, module, intermediateIRDir.getValue());
+    MLIRPipelines mlirPipelines(&context, intermediateIRDir.getValue());
 
-    llvm::LLVMContext llvmContext;
-    std::unique_ptr<llvm::Module> llvmModulePtr = multivic::convertMLIRToLLVMIR(&context, &llvmContext, module);
-
-    if (intermediateIRDir.getValue() != "")
+    if (targetArch == multivic::TargetArchEnum::MULTIVIC)
     {
-        multivic::writeLLVMIRToFile(*llvmModulePtr, intermediateIRDir.getValue() + "/module.ll");
-    }
+        mlir::OwningOpRef<mlir::ModuleOp> workerCoresModule;
+        mlir::OwningOpRef<mlir::ModuleOp> managementCoreModule;
 
-    multivic::generateObjectFile(*llvmModulePtr, outputFilename, targetArch.getValue());
+        mlirPipelines.applyMLIRPipelineWithSplit(module, workerCoresModule, managementCoreModule);
+        mlirPipelines.applyMLIRPipelineWorkerCores(workerCoresModule);
+        mlirPipelines.applyMLIRPipelineManagementCore(managementCoreModule);
+    }
+    else
+    {
+        mlirPipelines.applyMLIRPipelineSingleCore(module);
+
+        llvm::LLVMContext llvmContext;
+        std::unique_ptr<llvm::Module> llvmModulePtr = multivic::convertMLIRToLLVMIR(&context, &llvmContext, module);
+
+        if (intermediateIRDir.getValue() != "")
+        {
+            multivic::writeLLVMIRToFile(*llvmModulePtr, intermediateIRDir.getValue() + "/module.ll");
+        }
+
+        multivic::generateObjectFile(*llvmModulePtr, outputFilename, targetArch.getValue());
+    }
 
     return 0;
 }

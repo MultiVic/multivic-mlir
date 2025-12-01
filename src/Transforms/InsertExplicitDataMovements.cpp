@@ -1,24 +1,28 @@
-#include "multivic/Transforms/InsertExplicitDataMovements.h"
+#include "multivic/Dialect/MultiVicDialect.h"
+#include "multivic/Transforms/Passes.h"
+
 #include "mlir/Dialect/Func/IR/FuncOps.h"
 #include "mlir/Dialect/MemRef/IR/MemRef.h"
 #include "mlir/IR/Builders.h"
 #include "mlir/IR/SymbolTable.h"
 
+namespace mlir::multivic
+{
+#define GEN_PASS_DEF_INSERTEXPLICITDATAMOVEMENTS
+#include "multivic/Transforms/Passes.h.inc"
+} // namespace mlir::multivic
+
 using namespace mlir;
 
 namespace
 {
-struct InserExplicitDataMovementsPass : public PassWrapper<InserExplicitDataMovementsPass, OperationPass<func::FuncOp>>
+struct InsertExplicitDataMovementsPass
+    : public multivic::impl::InsertExplicitDataMovementsBase<InsertExplicitDataMovementsPass>
 {
-    StringRef getArgument() const override
-    {
-        return "insert-explicit-data-movements";
-    }
-    StringRef getDescription() const override
-    {
-        return "Insert explicit data movement operations (memref.alloc with attribute) between management and worker "
-               "cores.";
-    }
+    using Base = multivic::impl::InsertExplicitDataMovementsBase<InsertExplicitDataMovementsPass>;
+
+    // Inherit constructors from the base class
+    using Base::Base;
 
     void runOnOperation() override
     {
@@ -41,7 +45,6 @@ struct InserExplicitDataMovementsPass : public PassWrapper<InserExplicitDataMove
             Location loc = callOp.getLoc();
 
             SmallVector<Value> scratchpadBuffers;
-            SmallVector<Value> originalAllocs;
 
             // Allocate buffers in the scratchpad
             // TODO maybe replace attribute with custom op multivic.alloc_scratchpad
@@ -51,18 +54,13 @@ struct InserExplicitDataMovementsPass : public PassWrapper<InserExplicitDataMove
 
                 auto allocType = MemRefType::get(stridedType.getShape(), stridedType.getElementType());
 
-                // Alloc operation
-                auto allocOp = builder.create<memref::AllocOp>(loc, allocType);
-                // TODO replace with enum attribute, define custom dialect for that in tablegen
-                allocOp->setAttr("multivic.memory_region", builder.getStringAttr("scratchpad"));
+                auto allocOp = builder.create<multivic::AllocSPMOp>(loc, allocType, ValueRange{}, IntegerAttr());
 
-                originalAllocs.push_back(allocOp.getResult());
-
-                Value castedAlloc = builder.create<memref::CastOp>(loc, stridedType, allocOp.getResult());
+                Value castedAlloc = builder.create<memref::CastOp>(loc, stridedType, allocOp.getMemref());
                 scratchpadBuffers.push_back(castedAlloc);
 
                 // Copy from original buffer to scratchpad buffer
-                builder.create<memref::CopyOp>(loc, operand, allocOp.getResult());
+                builder.create<memref::CopyOp>(loc, operand, allocOp.getMemref());
             }
 
             // Create new call operation with scratchpad buffers as operands
@@ -80,14 +78,7 @@ struct InserExplicitDataMovementsPass : public PassWrapper<InserExplicitDataMove
             // Deallocate scratchpad buffers
             for (Value buffer : scratchpadBuffers)
             {
-                // Find the original alloc op to add the attribute to the dealloc
-                auto allocOp = buffer.getDefiningOp<memref::AllocOp>();
-                auto deallocOp = builder.create<memref::DeallocOp>(loc, buffer);
-                // TODO replace with enum attribute, define custom dialect for that in tablegen
-                if (allocOp && allocOp->hasAttr("multivic.memory_region"))
-                {
-                    deallocOp->setAttr("multivic.memory_region", allocOp->getAttr("multivic.memory_region"));
-                }
+                builder.create<multivic::DeallocSPMOp>(loc, buffer);
             }
 
             // // Erase the original call operation
@@ -100,5 +91,5 @@ struct InserExplicitDataMovementsPass : public PassWrapper<InserExplicitDataMove
 
 std::unique_ptr<Pass> mlir::multivic::createInsertExplicitDataMovementsPass()
 {
-    return std::make_unique<InserExplicitDataMovementsPass>();
+    return std::make_unique<InsertExplicitDataMovementsPass>();
 }
