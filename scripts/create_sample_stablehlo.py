@@ -112,10 +112,11 @@ def export_weights_and_manifest(named_parameters_iterator, filename_prefix, inpu
         f_header.write(f"#ifndef {header_guard}\n")
         f_header.write(f"#define {header_guard}\n\n")
         f_header.write("#include <stddef.h>\n")
-        f_header.write("#include <stdint.h>\n\n")
+        f_header.write("#include <stdint.h>\n")
+        f_header.write("#include \"mvm_runtime.h\"\n\n")
 
         f_header.write("// IMPORTANT: This file is auto-generated. Do not edit manually.\n\n")
-
+        f_header.write("// Write maximum number of dimensions\n")
         f_header.write(f"#define MAX_DIMS {max_dims}\n\n")
 
         # Write input and output tensor shapes
@@ -127,16 +128,6 @@ def export_weights_and_manifest(named_parameters_iterator, filename_prefix, inpu
 
         f_header.write(f"// Total size of the weight blob in bytes.\n")
         f_header.write(f"#define TOTAL_WEIGHTS_SIZE {total_weights_size}\n\n")
-
-        f_header.write("// A struct to describe a single weight tensor in the binary blob.\n")
-        f_header.write("typedef struct {\n")
-        f_header.write("    const char* name;          // The name of the tensor (e.g., \"conv.weight\")\n")
-        f_header.write("    const char* dtype;         // C data type of the tensor (e.g., \"float\")\n")
-        f_header.write("    size_t      offset;        // Byte offset from the start of the binary blob\n")
-        f_header.write("    size_t      size_bytes;    // Total size of the tensor in bytes\n")
-        f_header.write("    int         num_dims;      // The number of dimensions (rank of the tensor)\n")
-        f_header.write(f"    size_t      shape[{max_dims}];      // The shape of the tensor\n")
-        f_header.write("} TensorInfo;\n\n")
 
         f_header.write(f"#define NUM_MODEL_TENSORS {len(manifest_entries)}\n\n")
         f_header.write("// Array containing metadata for all tensors.\n")
@@ -155,14 +146,6 @@ def export_weights_and_manifest(named_parameters_iterator, filename_prefix, inpu
                 f_header.write("\n")
 
         f_header.write("};\n\n")
-
-        f_header.write("typedef struct {\n")
-        f_header.write("    void *allocatedPtr;\n")
-        f_header.write("    void *alignedPtr;\n")
-        f_header.write("    size_t offset;\n")
-        f_header.write(f"    size_t sizes[{max_dims}];\n")
-        f_header.write(f"    size_t strides[{max_dims}];\n")
-        f_header.write("} MemRefDescriptor;\n\n")
 
         model_parameters_str = ""
         for i, entry in enumerate(manifest_entries):

@@ -1,4 +1,5 @@
 #include "add_op_manifest.h"
+#include "mvm_runtime.h"
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -7,12 +8,15 @@ int main()
 {
     printf("Host program: Starting...\n");
 
-    int64_t shape[] = {1, 3, 32, 32};
-    int64_t num_elements = shape[0] * shape[1] * shape[2] * shape[3];
+    float *input_data1 = NULL;
+    float *input_data2 = NULL;
+    float *output_data = NULL;
 
-    float *input_data1 = (float *)malloc(num_elements * sizeof(float));
-    float *input_data2 = (float *)malloc(num_elements * sizeof(float));
-    float *output_data = (float *)malloc(num_elements * sizeof(float));
+    allocate_buffer(&input_data1, input_shape, 4);
+    allocate_buffer(&input_data2, input_shape, 4);
+    allocate_buffer(&output_data, output_shape, 4);
+
+    size_t num_elements = input_shape[0] * input_shape[1] * input_shape[2] * input_shape[3];
 
     // Initialize input data
     for (int64_t i = 0; i < num_elements; ++i)
@@ -25,21 +29,23 @@ int main()
     MemRefDescriptor input1_desc = {.allocatedPtr = input_data1,
                                     .alignedPtr = input_data1,
                                     .offset = 0,
-                                    .sizes = {shape[0], shape[1], shape[2], shape[3]},
-                                    .strides = {shape[1] * shape[2] * shape[3], shape[2] * shape[3], shape[3], 1}};
+                                    .sizes = {input_shape[0], input_shape[1], input_shape[2], input_shape[3]},
+                                    .strides = {input_shape[1] * input_shape[2] * input_shape[3],
+                                                input_shape[2] * input_shape[3], input_shape[3], 1}};
 
     MemRefDescriptor input2_desc = {.allocatedPtr = input_data2,
-                                    .allocatedPtr = input_data2,
                                     .alignedPtr = input_data2,
                                     .offset = 0,
-                                    .sizes = {shape[0], shape[1], shape[2], shape[3]},
-                                    .strides = {shape[1] * shape[2] * shape[3], shape[2] * shape[3], shape[3], 1}};
+                                    .sizes = {input_shape[0], input_shape[1], input_shape[2], input_shape[3]},
+                                    .strides = {input_shape[1] * input_shape[2] * input_shape[3],
+                                                input_shape[2] * input_shape[3], input_shape[3], 1}};
 
     MemRefDescriptor output_desc = {.allocatedPtr = output_data,
                                     .alignedPtr = output_data,
                                     .offset = 0,
-                                    .sizes = {shape[0], shape[1], shape[2], shape[3]},
-                                    .strides = {shape[1] * shape[2] * shape[3], shape[2] * shape[3], shape[3], 1}};
+                                    .sizes = {output_shape[0], output_shape[1], output_shape[2], output_shape[3]},
+                                    .strides = {output_shape[1] * output_shape[2] * output_shape[3],
+                                                output_shape[2] * output_shape[3], output_shape[3], 1}};
 
     printf("Host program: Calling compiled function 'model'...\n");
     _mlir_ciface_model(&input1_desc, &input2_desc, &output_desc);
