@@ -6,30 +6,18 @@ CC = clang
 INCLUDE_DIRS = -I../../runtime/
 CFLAGS = -Wall -g -O0 $(INCLUDE_DIRS)
 LDFLAGS = ../../build/llvm-project/lib/libmlir_c_runner_utils.so
-LDFLAGS += -Wl,-T,weights.ld
 
 # Target executable name
 TARGET = test-program.elf
 
 # List of all object files
 # Assumes mvm_compile has already produced output.o
-WEIGHTS_BIN = conv_op_weights.bin
-WEIGHTS_OBJ = conv_op_weights.o
-
 RUNTIME_OBJ = mvm_runtime.o
 
-OBJS = main.o $(MLIR_OBJ_FILE) $(WEIGHTS_OBJ) $(RUNTIME_OBJ)
+OBJS = main.o $(MLIR_OBJ_FILE) $(RUNTIME_OBJ)
 
 # The default rule: build the executable
 all: $(TARGET)
-
-$(WEIGHTS_OBJ): $(WEIGHTS_BIN)
-	llvm-objcopy-19 \
-        --input-target=binary \
-        --output-target=elf64-x86-64 \
-        --binary-architecture=x86_64 \
-        --rename-section .data=.weights,alloc,load,readonly,data,contents \
-        $< $@
 
 # Rule to link the final executable
 $(TARGET): $(OBJS)

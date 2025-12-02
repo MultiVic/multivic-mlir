@@ -4,12 +4,12 @@
 #include <stdio.h>
 #include <stdlib.h>
 
-extern unsigned char __weights_start[];
-unsigned char *base_weight_ptr = __weights_start;
-
 int main()
 {
     printf("Host program: Starting...\n");
+
+    size_t *input_shape = input_shapes[0];
+    size_t *output_shape = output_shapes[0];
 
     // Allocate input and output buffers
     // TODO Just assuming float for now; in practice, use the dtype from the manifest.
@@ -22,9 +22,6 @@ int main()
     {
         input_data[i] = (float)i;
     }
-
-    MemRefDescriptor *weight_descs = NULL;
-    load_memref_desc_weights(base_weight_ptr, model_tensors, NUM_MODEL_TENSORS, &weight_descs);
 
     MemRefDescriptor input_desc = {.allocatedPtr = input_data,
                                    .alignedPtr = input_data,
@@ -41,7 +38,7 @@ int main()
                                                 output_shape[2] * output_shape[3], output_shape[3], 1}};
 
     printf("Host program: Calling compiled function ...\n");
-    _mlir_ciface_model(&weight_descs[0], &weight_descs[1], &input_desc, &output_desc);
+    _mlir_ciface_model(&input_desc, &output_desc);
     printf("Host program: Compiled function returned.\n");
 
     // Verify results (Check first non-padding related output element)

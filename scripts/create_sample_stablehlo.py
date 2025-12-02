@@ -93,6 +93,7 @@ def export_manifest(input_shapes, output_shapes, filename_prefix):
         f_header.write(f"#define {header_guard}\n\n")
         f_header.write("#include <stddef.h>\n")
         f_header.write("#include <stdint.h>\n")
+        f_header.write("#include \"mvm_runtime.h\"\n\n")
         
         f_header.write("// IMPORTANT: This file is auto-generated. Do not edit manually.\n\n")
 
@@ -115,6 +116,16 @@ def export_manifest(input_shapes, output_shapes, filename_prefix):
             padded_shape = shape_str + ", " + ", ".join(["1"] * (max_dims - len(shape)))
             f_header.write(f"    {{{padded_shape}}},\n")
         f_header.write("};\n\n")
+
+        # Declare model function
+        f_header.write("extern void _mlir_ciface_model(")
+        arg_list = []
+        for i in range(len(input_shapes)):
+            arg_list.append(f"MemRefDescriptor* input{i}")
+        for i in range(len(output_shapes)):
+            arg_list.append(f"MemRefDescriptor* output{i}")
+        f_header.write(", ".join(arg_list))
+        f_header.write(");\n\n")
 
         f_header.write(f"#endif // {header_guard}\n")
 

@@ -8,6 +8,9 @@ int main()
 {
     printf("Host program: Starting...\n");
 
+    size_t *input_shape = input_shapes[0];
+    size_t *output_shape = output_shapes[0];
+
     float *input_data1 = NULL;
     float *input_data2 = NULL;
     float *output_data = NULL;

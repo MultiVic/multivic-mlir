@@ -22,5 +22,3 @@ typedef struct
 } MemRefDescriptor;
 
 void allocate_buffer(float **buffer, size_t *shape, size_t num_dims);
-void load_memref_desc_weights(unsigned char *base_ptr, TensorInfo *tensor_info, size_t num_tensors,
-                              MemRefDescriptor **memref_desc);
