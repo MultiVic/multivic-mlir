@@ -106,23 +106,36 @@ struct InsertExplicitDataMovementsPass
                 SmallVector<Value> scratchpadBuffers;
 
                 // 1. Alloc & Copy (Host -> Scratchpad)
-                for (auto [operand, canonicalType] : llvm::zip(callOp.getOperands(), canonicalInputTypes))
+                for (auto [idx, pair] : llvm::enumerate(llvm::zip(callOp.getOperands(), canonicalInputTypes)))
                 {
-                    // If MemRef, allocate SPM and copy
+                    auto [operand, canonicalType] = pair;
+
+                    // Check access mode from Callee
+                    StringRef access = "read"; // Default for existing args, to ensure copy-in if nothing is specified
+
+                    // Attempt to get the attribute
+                    if (auto attr = kernel.getArgAttrOfType<StringAttr>(idx, "multivic.access"))
+                    {
+                        access = attr.getValue();
+                    }
+
                     if (auto memrefType = dyn_cast<MemRefType>(canonicalType))
                     {
-                        // Allocate Canonical buffer in SPM
                         auto allocOp =
                             builder.create<multivic::AllocSPMOp>(loc, memrefType, ValueRange{}, IntegerAttr());
 
                         scratchpadBuffers.push_back(allocOp.getMemref());
 
-                        // Copy: The CopyOp handles Strided (Operand) -> Canonical (Alloc) automatically
-                        builder.create<memref::CopyOp>(loc, operand, allocOp.getMemref());
+                        // SMART COPY IN:
+                        // Copy if it is "read" OR "read_write".
+                        // Do NOT copy if it is "write" (Result Buffer).
+                        if (access == "read" || access == "read_write")
+                        {
+                            builder.create<memref::CopyOp>(loc, operand, allocOp.getMemref());
+                        }
                     }
                     else
                     {
-                        // Pass scalars directly
                         scratchpadBuffers.push_back(operand);
                     }
                 }
@@ -137,7 +150,6 @@ struct InsertExplicitDataMovementsPass
                 // In bufferization, output buffers are usually passed as args.
                 // We copy from the scratchpad buffer back to the original host buffer.
                 // Note: We use the scratchpad buffers used as arguments for the copy source.
-                // TODO Figure out what is a result, and what are just input params (these don't need copy back)
                 // (If the kernel returns new memrefs, you'd use newCallOp.getResults())
                 int argIdx = 0;
                 for (Value originalOperand : callOp.getOperands())
@@ -145,8 +157,23 @@ struct InsertExplicitDataMovementsPass
                     if (isa<MemRefType>(originalOperand.getType()))
                     {
                         Value spadBuffer = scratchpadBuffers[argIdx];
-                        // Copy Back: Canonical (SPM) -> Strided (DRAM)
-                        builder.create<memref::CopyOp>(loc, spadBuffer, originalOperand);
+
+                        // Default to "write" if no attribute is found, ensuring copy-back
+                        StringRef access = "write";
+
+                        // Check the attribute on the kernel function
+                        if (auto attr = kernel.getArgAttrOfType<StringAttr>(argIdx, "multivic.access"))
+                        {
+                            access = attr.getValue();
+                        }
+
+                        // SMART COPY BACK logic:
+                        // Copy if "write" (Result) OR "read_write" (Accumulator/In-Out)
+                        // Do NOT copy if "read" (Input)
+                        if (access == "write" || access == "read_write")
+                        {
+                            builder.create<memref::CopyOp>(loc, spadBuffer, originalOperand);
+                        }
                     }
                     argIdx++;
                 }
