@@ -18,6 +18,8 @@ data/intermediate-results/
 # Binary files e.g. weights
 *.bin
 
-# Generated manifest header files for weights
+# Generated inputs
 data/test-input/*.h
+data/test-input/*.mlir
 test/*/*_manifest.h
+
