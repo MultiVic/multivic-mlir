@@ -131,9 +131,18 @@ struct OutlineWorkerCoreComputationsPass
             for (Value dep : dependencies)
             {
                 Operation *defOp = dep.getDefiningOp();
-                bool isConstant = defOp && isa<arith::ConstantOp>(defOp);
 
-                if (!isConstant)
+                // Only use non-trivial dependencies as function arguments
+                // TODO Same check is used below when mapping to kernel args, refactor
+                bool isCloneable = false;
+                if (defOp)
+                {
+                    // Dependency is considered trivial, when constant, empty tensor, or splat tensor
+                    isCloneable =
+                        isa<arith::ConstantOp>(defOp) || isa<tensor::EmptyOp>(defOp) || isa<tensor::SplatOp>(defOp);
+                }
+
+                if (!isCloneable)
                 {
                     dynamicOperands.push_back(dep);
                     kernelArgTypes.push_back(dep.getType());
@@ -166,9 +175,15 @@ struct OutlineWorkerCoreComputationsPass
             for (Value dep : dependencies)
             {
                 Operation *defOp = dep.getDefiningOp();
-                bool isConstant = defOp && isa<arith::ConstantOp>(defOp);
+                // Repeat check
+                bool isCloneable = false;
+                if (defOp)
+                {
+                    isCloneable =
+                        isa<arith::ConstantOp>(defOp) || isa<tensor::EmptyOp>(defOp) || isa<tensor::SplatOp>(defOp);
+                }
 
-                if (isConstant)
+                if (isCloneable)
                 {
                     // Clone the constant into the kernel
                     Operation *clonedConst = kernelBuilder.clone(*defOp);

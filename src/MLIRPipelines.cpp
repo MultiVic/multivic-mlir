@@ -36,15 +36,18 @@ void MLIRPipelines::applyMLIRPipelineWithSplit(mlir::OwningOpRef<mlir::ModuleOp>
             nullptr, [](mlir::Pass *pass, mlir::Operation *op) { return true; }, true, true, false, irSubdir);
     }
 
-    std::string pipelineStr = "cse,"
-                              "func.func(stablehlo-legalize-to-linalg),"
-                              "func.func(linalg-fuse-elementwise-ops),"
-                              "func.func(mark-worker-core-computations),"
-                              "outline-worker-core-computations,"
-                              "one-shot-bufferize{bufferize-function-boundaries},"
-                              "buffer-results-to-out-params{hoist-static-allocs=true},"
-                              "insert-explicit-data-movements,"
-                              "split-module";
+    std::string pipelineStr =
+        "cse,"
+        "func.func(stablehlo-legalize-to-linalg),"
+        "func.func(linalg-fuse-elementwise-ops),"
+        "func.func(mark-worker-core-computations),"
+        "outline-worker-core-computations,"
+        "one-shot-bufferize{bufferize-function-boundaries},"
+        "buffer-results-to-out-params{hoist-static-allocs=true}," // Important to run this before the
+                                                                  // insert-explicit-data-movements pass (to insert
+                                                                  // copies around the out params)
+        "insert-explicit-data-movements,"
+        "split-module";
 
     // Parse pipeline
     if (mlir::failed(mlir::parsePassPipeline(pipelineStr, pm)))
