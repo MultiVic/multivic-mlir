@@ -68,9 +68,8 @@ struct OutlineWorkerCoreComputationsPass
         {
             OpBuilder hostBuilder(op);
 
-            // Save location and operands of the original operation
+            // Save location and parent function of the original operation
             Location loc = op->getLoc();
-            auto operands = llvm::to_vector<4>(op->getOperands());
             func::FuncOp parentFunc = op->getParentOfType<func::FuncOp>();
 
             if (!parentFunc)
@@ -79,8 +78,70 @@ struct OutlineWorkerCoreComputationsPass
                 continue;
             }
 
+            // Identify all dependencies (operands + implicit captures)
+            llvm::SetVector<Value> dependencies;
+
+            // Exlicit operands
+            for (Value v : op->getOperands())
+            {
+                dependencies.insert(v);
+            }
+
+            // Implicit captures (values used inside the region, but defined outside)
+            op->walk([&](Operation *nestedOp) {
+                for (Value v : nestedOp->getOperands())
+                {
+                    Operation *defOp = v.getDefiningOp();
+                    bool isDefinedOutside = false;
+                    if (defOp)
+                    {
+                        // If defined by an op, check if that op is an ancestor of the outlining op
+                        // If NOT ancestor, it's outside.
+                        if (!op->isAncestor(defOp))
+                        {
+                            isDefinedOutside = true;
+                        }
+                    }
+                    else
+                    {
+                        // It's a block argument. Check if it belongs to a block outside.
+                        // (e.g. function argument of the parent func)
+                        Region *region = v.getParentRegion();
+                        if (region && !op->getParentRegion()->isAncestor(region))
+                        {
+                            isDefinedOutside = true;
+                        }
+                        else if (isa<BlockArgument>(v) && v.getParentBlock()->getParentOp() == parentFunc)
+                        {
+                            // Specifically check parent function args
+                            isDefinedOutside = true;
+                        }
+                    }
+                    if (isDefinedOutside)
+                    {
+                        dependencies.insert(v);
+                    }
+                }
+            });
+
+            // Classify dependencies
+            SmallVector<Value> dynamicOperands; // Passed as function arguments
+            SmallVector<Type> kernelArgTypes;
+
+            for (Value dep : dependencies)
+            {
+                Operation *defOp = dep.getDefiningOp();
+                bool isConstant = defOp && isa<arith::ConstantOp>(defOp);
+
+                if (!isConstant)
+                {
+                    dynamicOperands.push_back(dep);
+                    kernelArgTypes.push_back(dep.getType());
+                }
+            }
+
             // Create a new function to contain the outlined operation
-            auto kernelFuncType = FunctionType::get(context, op->getOperandTypes(), op->getResultTypes());
+            auto kernelFuncType = FunctionType::get(context, kernelArgTypes, op->getResultTypes());
             std::string kernelFuncName =
                 (parentFunc.getName() + "_worker_kernel_" + std::to_string(kernelCounter++)).str();
 
@@ -91,21 +152,39 @@ struct OutlineWorkerCoreComputationsPass
             kernelFunc->setAttr("multivic.worker_kernel", hostBuilder.getUnitAttr());
 
             // In the host function, replace the original operation with a call to the new kernel function
-            auto callOp = hostBuilder.create<func::CallOp>(loc, kernelFunc, operands);
+            auto callOp = hostBuilder.create<func::CallOp>(loc, kernelFunc, dynamicOperands);
             op->replaceAllUsesWith(callOp);
 
             // Move the operation into the new function
             Block *entryBlock = kernelFunc.addEntryBlock();
             OpBuilder kernelBuilder = OpBuilder::atBlockEnd(entryBlock);
 
-            // Move the operation into the new function's entry block
-            op->moveBefore(entryBlock, kernelBuilder.getInsertionPoint());
+            // Map dependencies from original values to kernel function arguments or copy constants
+            IRMapping mapper;
+            int blockArgIndex = 0;
 
-            // Operands are now the arguments of the kernel entry block
-            op->setOperands(kernelFunc.getArguments());
+            for (Value dep : dependencies)
+            {
+                Operation *defOp = dep.getDefiningOp();
+                bool isConstant = defOp && isa<arith::ConstantOp>(defOp);
 
-            // Add return statement to the kernel function
-            kernelBuilder.create<func::ReturnOp>(loc, op->getResults());
+                if (isConstant)
+                {
+                    // Clone the constant into the kernel
+                    Operation *clonedConst = kernelBuilder.clone(*defOp);
+                    mapper.map(dep, clonedConst->getResult(0));
+                }
+                else
+                {
+                    // Map to block argument
+                    mapper.map(dep, entryBlock->getArgument(blockArgIndex++));
+                }
+            }
+
+            // Clone and erase the original operation
+            Operation *newOp = kernelBuilder.clone(*op, mapper);
+            kernelBuilder.create<func::ReturnOp>(loc, newOp->getResults());
+            op->erase();
         }
     }
 };
