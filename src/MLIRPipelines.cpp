@@ -103,8 +103,6 @@ void MLIRPipelines::applyMLIRPipelineWorkerCores(mlir::OwningOpRef<mlir::ModuleO
                            "expand-strided-metadata,"
                            "lower-affine,"
                            "convert-scf-to-cf,"
-                           "func.func(llvm-request-c-wrappers)," // XXX Be careful, to apply the same transformation to
-                                                                 // the kernel stub, as to the actual kernel
                            "convert-arith-to-llvm,"
                            "convert-math-to-llvm,"
                            "convert-cf-to-llvm,"
@@ -145,8 +143,6 @@ void MLIRPipelines::applyMLIRPipelineManagementCore(mlir::OwningOpRef<mlir::Modu
                            "expand-strided-metadata,"
                            "lower-affine,"
                            "convert-scf-to-cf,"
-                           "func.func(llvm-request-c-wrappers)," // XXX Be careful, to apply the same transformation to
-                                                                 // the kernel stub, as to the actual kernel
                            "convert-arith-to-llvm,"
                            "convert-math-to-llvm,"
                            "convert-cf-to-llvm,"
@@ -213,7 +209,6 @@ void MLIRPipelines::applyMLIRPipelineSingleCore(mlir::OwningOpRef<mlir::ModuleOp
                            "expand-strided-metadata,"
                            "lower-affine,"
                            "convert-scf-to-cf,"
-                           "func.func(llvm-request-c-wrappers),"
                            "convert-arith-to-llvm,"
                            "convert-math-to-llvm,"
                            "convert-cf-to-llvm,"

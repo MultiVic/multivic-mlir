@@ -70,6 +70,9 @@ int main(int argc, char **argv)
     if (auto mainFunc = module->lookupSymbol<mlir::func::FuncOp>("main"))
     {
         mainFunc.setName("model");
+
+        // Set the emit_c_interface parameter to get a C interface wrapper for the top-level function
+        mainFunc->setAttr("llvm.emit_c_interface", mlir::UnitAttr::get(&context));
     }
 
     MLIRPipelines mlirPipelines(&context, intermediateIRDir.getValue());
