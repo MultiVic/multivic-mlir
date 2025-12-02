@@ -1,7 +1,10 @@
 #include "multivic/MLIRPipelines.h"
 
+// #include "mlir/Conversion/LLVMCommon/LoweringOptions.h"
+#include "mlir/Conversion/Passes.h"
 #include "mlir/Pass/PassManager.h"
 #include "mlir/Pass/PassRegistry.h"
+#include "mlir/Transforms/Passes.h"
 #include "multivic/Dialect/MultiVicDialect.h"
 #include "multivic/MLIRPipelines.h"
 #include "llvm/Support/FileSystem.h"
@@ -39,8 +42,8 @@ void MLIRPipelines::applyMLIRPipelineWithSplit(mlir::OwningOpRef<mlir::ModuleOp>
                               "func.func(mark-worker-core-computations),"
                               "outline-worker-core-computations,"
                               "one-shot-bufferize{bufferize-function-boundaries},"
-                              "func.func(insert-explicit-data-movements),"
                               "buffer-results-to-out-params{hoist-static-allocs=true},"
+                              "insert-explicit-data-movements,"
                               "split-module";
 
     // Parse pipeline
@@ -106,16 +109,21 @@ void MLIRPipelines::applyMLIRPipelineWorkerCores(mlir::OwningOpRef<mlir::ModuleO
                            "convert-arith-to-llvm,"
                            "convert-math-to-llvm,"
                            "convert-cf-to-llvm,"
-                           "finalize-memref-to-llvm,"
-                           "convert-func-to-llvm,"
-                           "canonicalize,"
-                           "reconcile-unrealized-casts";
+                           "finalize-memref-to-llvm";
+
     // Parse pipeline
     if (mlir::failed(mlir::parsePassPipeline(pipeline, pm)))
     {
         llvm::errs() << "Failed to parse pass pipeline: " << pipeline << "\n";
         exit(1);
     }
+
+    mlir::ConvertFuncToLLVMPassOptions funcToLLVMOptions;
+    funcToLLVMOptions.useBarePtrCallConv = true;
+
+    pm.addPass(mlir::createConvertFuncToLLVMPass(funcToLLVMOptions));
+    pm.addPass(mlir::createCanonicalizerPass());
+    pm.addPass(mlir::createReconcileUnrealizedCastsPass());
 
     // Apply the pipeline
     if (mlir::failed(pm.run(*module)))
@@ -146,16 +154,20 @@ void MLIRPipelines::applyMLIRPipelineManagementCore(mlir::OwningOpRef<mlir::Modu
                            "convert-arith-to-llvm,"
                            "convert-math-to-llvm,"
                            "convert-cf-to-llvm,"
-                           "finalize-memref-to-llvm,"
-                           "convert-func-to-llvm,"
-                           "canonicalize,"
-                           "reconcile-unrealized-casts";
+                           "finalize-memref-to-llvm";
     // Parse pipeline
     if (mlir::failed(mlir::parsePassPipeline(pipeline, pm)))
     {
         llvm::errs() << "Failed to parse pass pipeline: " << pipeline << "\n";
         exit(1);
     }
+
+    mlir::ConvertFuncToLLVMPassOptions funcToLLVMOptions;
+    funcToLLVMOptions.useBarePtrCallConv = true;
+
+    pm.addPass(mlir::createConvertFuncToLLVMPass(funcToLLVMOptions));
+    pm.addPass(mlir::createCanonicalizerPass());
+    pm.addPass(mlir::createReconcileUnrealizedCastsPass());
 
     // Apply the pipeline
     if (mlir::failed(pm.run(*module)))

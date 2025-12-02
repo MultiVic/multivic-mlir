@@ -25,7 +25,7 @@ def OutlineWorkerCoreComputations : Pass<"outline-worker-core-computations", "::
   let dependentDialects = ["::mlir::func::FuncDialect"];
 }
 
-def InsertExplicitDataMovements : Pass<"insert-explicit-data-movements", "::mlir::func::FuncOp"> {
+def InsertExplicitDataMovements : Pass<"insert-explicit-data-movements", "::mlir::ModuleOp"> {
   let summary = "Insert allocs and copies for data movement.";
   let description = [{
     Explicitly manages data movement between DRAM and Worker Core Scratchpads.
