@@ -1,3 +1,4 @@
+#include "multivic/Conversion/Passes.h"
 #include "multivic/Dialect/MultiVicDialect.h"
 #include "multivic/MLIRPipelines.h"
 #include "multivic/Transforms/Passes.h"
@@ -52,6 +53,7 @@ int main(int argc, char **argv)
     mlir::stablehlo::registerStablehloLinalgTransformsPasses();
 
     mlir::multivic::registerMultivicPasses();
+    mlir::multivic::registerMultivicConversionPasses();
 
     context.appendDialectRegistry(registry);
     context.loadAllAvailableDialects();

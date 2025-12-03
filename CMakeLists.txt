@@ -37,6 +37,7 @@ mvm_llvm_add_external_project(stablehlo ${CMAKE_CURRENT_SOURCE_DIR}/third_party/
 list(POP_BACK CMAKE_MESSAGE_INDENT)
 
 # Create the executable
+file(GLOB SRC_FILES_CONVERSION "src/Conversion/*.cpp")
 file(GLOB SRC_FILES_TRANSFORMS "src/Transforms/*.cpp")
 file(GLOB SRC_FILES_DIALECTS "src/Dialect/*.cpp")
 
@@ -44,6 +45,7 @@ add_executable(mvm_compile
   src/main.cpp
   src/Utils.cpp
   src/MLIRPipelines.cpp
+  ${SRC_FILES_CONVERSION}
   ${SRC_FILES_TRANSFORMS}
   ${SRC_FILES_DIALECTS}
 )
@@ -59,6 +61,12 @@ multivic_tablegen_passes(
   MultiVicPassesIncGen
   include/multivic/Transforms/Passes.td
   include/multivic/Transforms/Passes
+)
+
+multivic_tablegen_passes(
+  MultiVicPassesIncGen_Conversion
+  include/multivic/Conversion/Passes.td
+  include/multivic/Conversion/Passes
 )
 
 multivic_tablegen_dialect(
@@ -77,7 +85,7 @@ target_include_directories(mvm_compile PUBLIC
 # Add dependencies to trigger the tablegen generation
 add_dependencies(mvm_compile PassesIncGen StablehloLinalgTransformsPassIncGen)
 add_dependencies(mvm_compile mlir_c_runner_utils)  # emits libmlir_c_runner_utils without linking it
-add_dependencies(mvm_compile MultiVicPassesIncGen MultiVicDialectIncGen)
+add_dependencies(mvm_compile MultiVicPassesIncGen MultiVicPassesIncGen_Conversion MultiVicDialectIncGen)
 
 # Link against libraries (this also triggers compilation of these dependencies)
 target_link_libraries(mvm_compile PRIVATE 
