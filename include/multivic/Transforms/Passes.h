@@ -16,6 +16,6 @@ std::unique_ptr<Pass> createOutlineWorkerCoreComputationsPass();
 std::unique_ptr<Pass> createInsertExplicitDataMovementsPass();
 std::unique_ptr<Pass> createSplitModulePass();
 
-void registerMultivicPasses();
+void registerMultivicTransformsPasses();
 
 } // namespace mlir::multivic

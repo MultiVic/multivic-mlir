@@ -1,5 +1,5 @@
-#ifndef MULTIVIC_PASSES_TD
-#define MULTIVIC_PASSES_TD
+#ifndef MULTIVIC_TRANSFORMS_PASSES_TD
+#define MULTIVIC_TRANSFORMS_PASSES_TD
 
 include "mlir/Pass/PassBase.td"
 
@@ -49,4 +49,4 @@ def SplitModule : Pass<"split-module", "::mlir::ModuleOp"> {
   let dependentDialects = ["::mlir::func::FuncDialect"];
 }
 
-#endif // MULTIVIC_PASSES_TD
+#endif // MULTIVIC_TRANSFORMS_PASSES_TD

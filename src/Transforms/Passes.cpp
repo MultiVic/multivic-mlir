@@ -7,7 +7,7 @@
 namespace mlir::multivic
 {
 
-void registerMultivicPasses()
+void registerMultivicTransformsPasses()
 {
     registerPasses();
 }

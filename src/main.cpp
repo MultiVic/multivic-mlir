@@ -52,7 +52,7 @@ int main(int argc, char **argv)
     mlir::registerAllPasses();
     mlir::stablehlo::registerStablehloLinalgTransformsPasses();
 
-    mlir::multivic::registerMultivicPasses();
+    mlir::multivic::registerMultivicTransformsPasses();
     mlir::multivic::registerMultivicConversionPasses();
 
     context.appendDialectRegistry(registry);
