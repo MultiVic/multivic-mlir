@@ -161,6 +161,7 @@ struct OutlineWorkerCoreComputationsPass
 
             // Add attribute to the kernel function, to find it with later passes
             kernelFunc->setAttr("multivic.worker_kernel", hostBuilder.getUnitAttr());
+            kernelFunc->setAttr("llvm.bareptr", hostBuilder.getUnitAttr());
 
             // -- Annotate the arguments with their access mode --
             SmallVector<Attribute> argAttrs;
