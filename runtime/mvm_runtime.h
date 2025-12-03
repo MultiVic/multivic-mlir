@@ -22,3 +22,6 @@ typedef struct
 } MemRefDescriptor;
 
 void allocate_buffer(float **buffer, size_t *shape, size_t num_dims);
+
+void *alloc_spm(size_t size_bytes);
+void free_spm(void *ptr);

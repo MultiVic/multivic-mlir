@@ -6,7 +6,6 @@
 #include "mlir/Pass/PassRegistry.h"
 #include "mlir/Transforms/Passes.h"
 #include "multivic/Dialect/MultiVicDialect.h"
-#include "multivic/MLIRPipelines.h"
 #include "llvm/Support/FileSystem.h"
 
 MLIRPipelines::MLIRPipelines(mlir::MLIRContext *mlirContextPtr, const std::string &intermediateIRDir)
@@ -157,6 +156,7 @@ void MLIRPipelines::applyMLIRPipelineManagementCore(mlir::OwningOpRef<mlir::Modu
                            "convert-arith-to-llvm,"
                            "convert-math-to-llvm,"
                            "convert-cf-to-llvm,"
+                           "convert-multivic-to-llvm,"
                            "finalize-memref-to-llvm";
     // Parse pipeline
     if (mlir::failed(mlir::parsePassPipeline(pipeline, pm)))

@@ -1,5 +1,10 @@
 #include "multivic/Conversion/Passes.h"
 
+#include "mlir/Conversion/LLVMCommon/ConversionTarget.h"
+#include "mlir/Conversion/LLVMCommon/MemRefBuilder.h"
+#include "mlir/Conversion/LLVMCommon/Pattern.h"
+#include "mlir/Dialect/LLVMIR/LLVMDialect.h"
+
 namespace mlir::multivic
 {
 #define GEN_PASS_DEF_CONVERTMULTIVICTOLLVM
@@ -10,6 +15,109 @@ using namespace mlir;
 
 namespace
 {
+// --- Helper: Get or Insert External C Function ---
+LLVM::LLVMFuncOp getOrInsertFunc(Operation *op, StringRef name, Type resultType, ArrayRef<Type> argTypes,
+                                 PatternRewriter &rewriter)
+{
+    auto module = op->getParentOfType<ModuleOp>();
+    auto func = module.lookupSymbol<LLVM::LLVMFuncOp>(name);
+    if (func)
+        return func;
+
+    OpBuilder::InsertionGuard guard(rewriter);
+    rewriter.setInsertionPointToStart(module.getBody());
+    return rewriter.create<LLVM::LLVMFuncOp>(op->getLoc(), name, LLVM::LLVMFunctionType::get(resultType, argTypes));
+}
+
+// Conversion pattern for MultiVic AllocSPMOp to LLVM dialect
+struct AllocSPMOpLowering : public ConvertOpToLLVMPattern<multivic::AllocSPMOp>
+{
+    using ConvertOpToLLVMPattern<multivic::AllocSPMOp>::ConvertOpToLLVMPattern;
+
+    LogicalResult matchAndRewrite(multivic::AllocSPMOp op, OpAdaptor adaptor,
+                                  ConversionPatternRewriter &rewriter) const override
+    {
+        Location loc = op.getLoc();
+        MemRefType memRefType = op.getMemref().getType();
+
+        if (!memRefType.hasStaticShape())
+        {
+            return op.emitError("multivic.alloc_spm lowering only supports static shapes");
+        }
+
+        // Calculate size
+        int64_t numElements = memRefType.getNumElements();
+        unsigned elementByteWidth = memRefType.getElementType().getIntOrFloatBitWidth() / 8;
+        int64_t totalSizeInBytes = numElements * elementByteWidth;
+
+        Value sizeValue = rewriter.create<LLVM::ConstantOp>(
+            loc, typeConverter->convertType(rewriter.getIndexType()),
+            rewriter.getIntegerAttr(typeConverter->convertType(rewriter.getIndexType()), totalSizeInBytes));
+
+        // Call to custom SPM allocation function
+        Type voidPtrType = LLVM::LLVMPointerType::get(getContext());
+        Type indexType = typeConverter->convertType(rewriter.getIndexType());
+
+        LLVM::LLVMFuncOp allocFunc = getOrInsertFunc(op, "alloc_spm", voidPtrType, {indexType}, rewriter);
+
+        Value allocatedPtr = rewriter.create<LLVM::CallOp>(loc, allocFunc, ValueRange{sizeValue}).getResult();
+
+        // Construct LLVM MemRef Descriptor
+        Type llvmDescType = typeConverter->convertType(memRefType);
+        if (!llvmDescType)
+            return failure();
+
+        MemRefDescriptor descriptor = MemRefDescriptor::poison(rewriter, loc, llvmDescType);
+        descriptor.setAllocatedPtr(rewriter, loc, allocatedPtr);
+        descriptor.setAlignedPtr(rewriter, loc, allocatedPtr);
+        descriptor.setConstantOffset(rewriter, loc, 0);
+
+        // Set sizes and strides
+        int64_t stride = 1;
+        for (int i = memRefType.getRank() - 1; i >= 0; --i)
+        {
+            descriptor.setConstantSize(rewriter, loc, i, memRefType.getDimSize(i));
+            descriptor.setConstantStride(rewriter, loc, i, stride);
+            stride *= memRefType.getDimSize(i);
+        }
+
+        rewriter.replaceOp(op, {descriptor});
+
+        return success();
+    }
+};
+
+struct DeallocSPMOpLowering : public ConvertOpToLLVMPattern<multivic::DeallocSPMOp>
+{
+    using ConvertOpToLLVMPattern<multivic::DeallocSPMOp>::ConvertOpToLLVMPattern;
+
+    LogicalResult matchAndRewrite(multivic::DeallocSPMOp op, OpAdaptor adaptor,
+                                  ConversionPatternRewriter &rewriter) const override
+    {
+        Location loc = op.getLoc();
+        Value memrefStruct = adaptor.getMemref();
+
+        // Extract the allocated pointer
+        MemRefDescriptor descriptor(memrefStruct);
+        Value allocatedPtr = descriptor.allocatedPtr(rewriter, loc);
+
+        // Prepare function signature for "void free_spm(void *ptr)"
+        Type voidType = LLVM::LLVMVoidType::get(getContext());
+        Type voidPtrType = LLVM::LLVMPointerType::get(getContext());
+
+        // Insert or get the function symbol
+        LLVM::LLVMFuncOp freeFunc = getOrInsertFunc(op, "free_spm", voidType, {voidPtrType}, rewriter);
+
+        // Call the function
+        rewriter.create<LLVM::CallOp>(loc, freeFunc, ValueRange{allocatedPtr});
+
+        // Erase the original operation
+        rewriter.eraseOp(op);
+
+        return success();
+    }
+};
+
 struct ConvertMultiVicToLLVMPass : public multivic::impl::ConvertMultiVicToLLVMBase<ConvertMultiVicToLLVMPass>
 {
     using Base = multivic::impl::ConvertMultiVicToLLVMBase<ConvertMultiVicToLLVMPass>;
@@ -17,6 +125,23 @@ struct ConvertMultiVicToLLVMPass : public multivic::impl::ConvertMultiVicToLLVMB
 
     void runOnOperation() override
     {
+        ModuleOp module = getOperation();
+
+        // Define Conversion Target
+        LLVMConversionTarget target(getContext());
+        target.addLegalDialect<LLVM::LLVMDialect>();
+        target.addIllegalOp<multivic::AllocSPMOp, multivic::DeallocSPMOp>();
+
+        LLVMTypeConverter typeConverter(&getContext());
+
+        // Populate rewrite patterns
+        RewritePatternSet patterns(&getContext());
+        patterns.add<AllocSPMOpLowering, DeallocSPMOpLowering>(typeConverter);
+
+        if (failed(applyPartialConversion(module, target, std::move(patterns))))
+        {
+            signalPassFailure();
+        }
     }
 };
 } // anonymous namespace
