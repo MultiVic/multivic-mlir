@@ -66,7 +66,7 @@ void generateObjectFile(llvm::Module &llvmModule, const std::string &outputFilen
         features = "";
         relocModel = std::optional<llvm::Reloc::Model>(llvm::Reloc::Model::PIC_);
     }
-    else if (targetArch == RISCV32_BAREMETAL)
+    else if (targetArch == RISCV32_BAREMETAL || targetArch == MULTIVIC)
     {
         // Setup LLVM target machine
         LLVMInitializeRISCVTargetInfo();

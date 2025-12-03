@@ -23,8 +23,8 @@ static llvm::cl::opt<std::string> intermediateIRDir(
         "Directory to save the intermediate IR files. IMPORTANT: If set compiler passes are not multithreaded"),
     llvm::cl::init("./data/intermediate-results/"));
 
-static llvm::cl::opt<std::string> outputFilename("o", llvm::cl::desc("Output filename for the generated object file"),
-                                                 llvm::cl::Required);
+static llvm::cl::opt<std::string> outputDir("o", llvm::cl::desc("Output directory for the generated object file(s)"),
+                                            llvm::cl::Required);
 
 static llvm::cl::opt<multivic::TargetArchEnum> targetArch(
     "target", llvm::cl::desc("Specify the target architecture"),
@@ -87,6 +87,24 @@ int main(int argc, char **argv)
         mlirPipelines.applyMLIRPipelineWithSplit(module, workerCoresModule, managementCoreModule);
         mlirPipelines.applyMLIRPipelineWorkerCores(workerCoresModule);
         mlirPipelines.applyMLIRPipelineManagementCore(managementCoreModule);
+
+        llvm::LLVMContext llvmContext;
+        std::unique_ptr<llvm::Module> workerCoresLLVMModulePtr =
+            multivic::convertMLIRToLLVMIR(&context, &llvmContext, workerCoresModule);
+        std::unique_ptr<llvm::Module> managementCoreLLVMModulePtr =
+            multivic::convertMLIRToLLVMIR(&context, &llvmContext, managementCoreModule);
+
+        if (intermediateIRDir.getValue() != "")
+        {
+            multivic::writeLLVMIRToFile(*workerCoresLLVMModulePtr, intermediateIRDir.getValue() + "/worker_module.ll");
+            multivic::writeLLVMIRToFile(*managementCoreLLVMModulePtr,
+                                        intermediateIRDir.getValue() + "/management_module.ll");
+        }
+
+        multivic::generateObjectFile(*workerCoresLLVMModulePtr, outputDir.getValue() + "/worker_core_module.o",
+                                     targetArch.getValue());
+        multivic::generateObjectFile(*managementCoreLLVMModulePtr, outputDir.getValue() + "/management_core_module.o",
+                                     targetArch.getValue());
     }
     else
     {
@@ -100,7 +118,7 @@ int main(int argc, char **argv)
             multivic::writeLLVMIRToFile(*llvmModulePtr, intermediateIRDir.getValue() + "/module.ll");
         }
 
-        multivic::generateObjectFile(*llvmModulePtr, outputFilename, targetArch.getValue());
+        multivic::generateObjectFile(*llvmModulePtr, outputDir.getValue() + "/output.o", targetArch.getValue());
     }
 
     return 0;
