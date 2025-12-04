@@ -1,4 +1,5 @@
 #include "spm_allocation.h"
+#include "mm_allocation.h"
 #include <stddef.h>
 
 static SPMManagementLLNode *spm_management_head = NULL;
