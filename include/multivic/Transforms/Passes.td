@@ -49,4 +49,15 @@ def SplitModule : Pass<"split-module", "::mlir::ModuleOp"> {
   let dependentDialects = ["::mlir::func::FuncDialect"];
 }
 
+def AssignKernelIDs : Pass<"assign-kernel-ids", "::mlir::ModuleOp"> {
+  let summary = "Assign unique kernel IDs to worker core functions.";
+  let description = [{
+    Assigns unique kernel IDs to functions intended to run on the worker core.
+    The ids will be used to launch the kernels from the management core.
+  }];
+
+  let constructor = "::mlir::multivic::createAssignKernelIDsPass()";
+  let dependentDialects = ["::mlir::func::FuncDialect"];
+}
+
 #endif // MULTIVIC_TRANSFORMS_PASSES_TD

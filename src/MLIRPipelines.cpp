@@ -46,6 +46,7 @@ void MLIRPipelines::applyMLIRPipelineWithSplit(mlir::OwningOpRef<mlir::ModuleOp>
                                                                   // insert-explicit-data-movements pass (to insert
                                                                   // copies around the out params)
         "insert-explicit-data-movements,"
+        "assign-kernel-ids,"
         "split-module";
 
     // Parse pipeline
