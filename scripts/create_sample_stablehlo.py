@@ -93,7 +93,7 @@ def export_manifest(input_shapes, output_shapes, filename_prefix):
         f_header.write(f"#define {header_guard}\n\n")
         f_header.write("#include <stddef.h>\n")
         f_header.write("#include <stdint.h>\n")
-        f_header.write("#include \"mvm_runtime.h\"\n\n")
+        f_header.write("#include \"mvm_management_runtime.h\"\n\n")
         
         f_header.write("// IMPORTANT: This file is auto-generated. Do not edit manually.\n\n")
 
