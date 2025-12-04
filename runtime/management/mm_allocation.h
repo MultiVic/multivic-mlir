@@ -2,11 +2,6 @@
 #include <stdbool.h>
 #include <stddef.h>
 
-// TODO Start addresses and sizes should come from linker script
-#define MM_HEAP_START_ADDR 0x80000000
-#define MM_HEAP_SIZE 0x01000000 // 16 MiB
-#define MM_ALIGNMENT 8          // 8-byte alignment
-
 #define ALIGN_UP(x, align) (((x) + ((align) - 1)) & ~((align) - 1))
 
 typedef struct MMBlockHeader

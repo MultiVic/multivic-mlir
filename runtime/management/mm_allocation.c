@@ -1,14 +1,19 @@
 #include "mm_allocation.h"
+#include <stdint.h>
+
+#define MM_ALIGNMENT 8        // 8-byte alignment
+extern uint8_t _heap_start[]; // Defined in linker script
+extern uint8_t _heap_size[];  // Defined in linker script
 
 static MMBlockHeader *mm_heap_head = NULL;
 
 void mm_init()
 {
-    void *heap_start = (void *)MM_HEAP_START_ADDR;
+    void *heap_start = (void *)_heap_start;
     mm_heap_head = (MMBlockHeader *)heap_start;
     size_t header_size = ALIGN_UP(sizeof(MMBlockHeader), MM_ALIGNMENT);
 
-    mm_heap_head->size = MM_HEAP_SIZE - header_size;
+    mm_heap_head->size = (size_t)&_heap_size - header_size;
     mm_heap_head->is_free = true;
     mm_heap_head->next = NULL;
 }

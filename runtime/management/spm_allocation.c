@@ -2,14 +2,24 @@
 #include "mm_allocation.h"
 #include <stddef.h>
 
+#ifndef WORKER_HEAP_ADDR
+#error "WORKER_HEAP_ADDR not defined! Check Makefile."
+#endif
+
+#ifndef WORKER_HEAP_SIZE
+#error "WORKER_HEAP_SIZE not defined! Check Makefile."
+#endif
+
+#define SPM_ALIGNMENT 16 // 16-byte alignment
+
 static SPMManagementLLNode *spm_management_head = NULL;
 
 void init_spm()
 {
     spm_management_head = (SPMManagementLLNode *)malloc(sizeof(SPMManagementLLNode));
 
-    spm_management_head->spm_addr = (void *)DSPM_START_ADDR;
-    spm_management_head->size = SPM_HEAP_SIZE;
+    spm_management_head->spm_addr = (void *)WORKER_HEAP_ADDR;
+    spm_management_head->size = WORKER_HEAP_SIZE;
     spm_management_head->is_free = true;
     spm_management_head->next = NULL;
 }

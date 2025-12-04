@@ -2,10 +2,6 @@
 #include <stdbool.h>
 #include <stddef.h>
 
-#define DSPM_START_ADDR 0x20010000
-#define SPM_HEAP_SIZE 0x0000C000 // 48 KiB
-#define SPM_ALIGNMENT 16         // 16-byte alignment
-
 #define ALIGN_UP(x, align) (((x) + ((align) - 1)) & ~((align) - 1))
 
 typedef struct SPMManagementLLNode
