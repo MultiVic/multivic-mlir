@@ -6,7 +6,7 @@
 
 // -- Helper Functions --
 // Simple byte-wise memcpy for the management core
-static void internal_memcpy(void *dest, const void *src, size_t n)
+void *memcpy(void *dest, const void *src, size_t n)
 {
     uint8_t *d = (uint8_t *)dest;
     const uint8_t *s = (const uint8_t *)src;
@@ -14,6 +14,18 @@ static void internal_memcpy(void *dest, const void *src, size_t n)
     {
         *d++ = *s++;
     }
+    return dest;
+}
+
+// Simple byte-wise memset, management core sets bytes to a given value
+void *memset(void *dst, int c, size_t n)
+{
+    uint8_t *d = (uint8_t *)dst;
+    while (n--)
+    {
+        *d++ = (uint8_t)c;
+    }
+    return dst;
 }
 
 // -- Memref Copy Implementation --
@@ -59,7 +71,7 @@ void memrefCopy(int64_t elemSize, UnrankedMemRefType *src, UnrankedMemRefType *d
     // Handle rank 0 case (scalar copy)
     if (rank == 0)
     {
-        internal_memcpy(dstPtr, srcPtr, elemSize);
+        memcpy(dstPtr, srcPtr, elemSize);
         return;
     }
 
@@ -79,7 +91,7 @@ void memrefCopy(int64_t elemSize, UnrankedMemRefType *src, UnrankedMemRefType *d
     for (;;)
     {
         // Copy over the element, byte by byte.
-        internal_memcpy(dstPtr + writeIndex, srcPtr + readIndex, elemSize);
+        memcpy(dstPtr + writeIndex, srcPtr + readIndex, elemSize);
 
         // Advance indices
         for (int64_t axis = rank - 1; axis >= 0; --axis)
