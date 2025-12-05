@@ -68,7 +68,18 @@ def GenerateKernelWrappers : Pass<"generate-kernel-wrappers", "::mlir::ModuleOp"
   }];
 
   let constructor = "::mlir::multivic::createGenerateKernelWrappersPass()";
-  let dependentDialects = ["::mlir::func::FuncDialect"];
+  let dependentDialects = ["::mlir::LLVM::LLVMDialect"];
+}
+
+def LowerWorkerCallsToLaunchCommands : Pass<"lower-worker-calls-to-launch-commands", "::mlir::ModuleOp"> {
+  let summary = "Lower worker core function calls to launch commands.";
+  let description = [{
+    Lowers calls to worker core functions into calls of launch_kernel. Passes the kernel ID and packs a flat
+    buffer of arguments.
+  }];
+
+  let constructor = "::mlir::multivic::createLowerWorkerCallsToLaunchCommandsPass()";
+  let dependentDialects = ["::mlir::LLVM::LLVMDialect"];
 }
 
 #endif // MULTIVIC_TRANSFORMS_PASSES_TD

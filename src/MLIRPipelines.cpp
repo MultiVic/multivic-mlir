@@ -157,6 +157,7 @@ void MLIRPipelines::applyMLIRPipelineManagementCore(mlir::OwningOpRef<mlir::Modu
                            "convert-multivic-to-llvm,"
                            "finalize-memref-to-llvm,"
                            "convert-func-to-llvm,"
+                           "lower-worker-calls-to-launch-commands,"
                            "canonicalize,"
                            "reconcile-unrealized-casts";
     // Parse pipeline
