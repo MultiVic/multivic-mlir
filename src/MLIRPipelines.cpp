@@ -114,6 +114,7 @@ void MLIRPipelines::applyMLIRPipelineWorkerCores(mlir::OwningOpRef<mlir::ModuleO
                            "convert-cf-to-llvm,"
                            "finalize-memref-to-llvm,"
                            "convert-func-to-llvm,"
+                           "generate-kernel-wrappers,"
                            "canonicalize,"
                            "reconcile-unrealized-casts";
 

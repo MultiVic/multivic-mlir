@@ -60,4 +60,15 @@ def AssignKernelIDs : Pass<"assign-kernel-ids", "::mlir::ModuleOp"> {
   let dependentDialects = ["::mlir::func::FuncDialect"];
 }
 
+def GenerateKernelWrappers : Pass<"generate-kernel-wrappers", "::mlir::ModuleOp"> {
+  let summary = "Generate kernel wrapper functions for worker core functions.";
+  let description = [{
+    Generates wrapper functions for each worker core function. Adds a kernel table and does the 
+    unpacking of arguments from a flat buffer to the kernel function signature.
+  }];
+
+  let constructor = "::mlir::multivic::createGenerateKernelWrappersPass()";
+  let dependentDialects = ["::mlir::func::FuncDialect"];
+}
+
 #endif // MULTIVIC_TRANSFORMS_PASSES_TD

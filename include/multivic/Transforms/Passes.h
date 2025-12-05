@@ -15,7 +15,9 @@ std::unique_ptr<Pass> createMarkWorkerCoreComputationsPass();
 std::unique_ptr<Pass> createOutlineWorkerCoreComputationsPass();
 std::unique_ptr<Pass> createInsertExplicitDataMovementsPass();
 std::unique_ptr<Pass> createSplitModulePass();
+
 std::unique_ptr<Pass> createAssignKernelIDsPass();
+std::unique_ptr<Pass> createGenerateKernelWrappersPass();
 
 void registerMultivicTransformsPasses();
 
