@@ -6,7 +6,8 @@
 // --- Configuration ---
 // Must match the .cmd_interface section in worker/linker.ld
 // TODO Define symbol in linker script
-#define CMD_IFACE_ADDR 0x20010000
+#define CMD_IFACE_ADDR_GLOBAL 0x20010000
+#define CMD_IFACE_ADDR_LOCAL 0x80010000
 
 // --- Status Codes ---
 typedef enum
@@ -27,6 +28,3 @@ typedef struct
     uint64_t reserved;        // 0x08 (Padding/Alignment)
     uint8_t args_buffer[112]; // 0x10 (Generic buffer for arguments)
 } CommandInterface;
-
-// Helper macro to access the hardware location
-#define CMD_IFACE ((CommandInterface *)CMD_IFACE_ADDR)

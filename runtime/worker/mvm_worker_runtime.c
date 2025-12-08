@@ -7,6 +7,8 @@ typedef void (*KernelFunc)(void *args);
 extern const KernelFunc kernel_table[];
 extern const uint32_t kernel_table_size;
 
+static CommandInterface *CMD_IFACE = (CommandInterface *)CMD_IFACE_ADDR_LOCAL;
+
 // --- Worker Main Loop ---
 void worker_main()
 {

@@ -2,6 +2,8 @@
 #include "command_interface.h"
 #include "memcopy.h"
 
+static CommandInterface *CMD_IFACE = (CommandInterface *)CMD_IFACE_ADDR_GLOBAL;
+
 void launch_kernel(uint32_t kernel_id, void *args_ptr, size_t args_size)
 {
     if (args_size > sizeof(CMD_IFACE->args_buffer))
