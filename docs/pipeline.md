@@ -7,13 +7,13 @@ The compilation for the MultiVic hardware platform constist of multiple parts. T
 Input: StableHLO model, Output: Management and Worker Modules as linalg on memref
 - [**cse**](https://mlir.llvm.org/docs/Passes/#-cse): Common Subexpression Elimination to remove redundant computations.
 - [**stablehlo-legalize-to-linalg**](https://openxla.org/stablehlo/generated/stablehlo_linalg_passes): Lower StableHLO operations to Linalg dialect.
-- [**mark-worker-core-computations**]: Identify and mark computations intended for execution on worker cores.
-- [**outline-worker-core-computations**]: Extract marked computations into separate functions.
+- [**mark-worker-core-computations**](passes/mark-worker-core-computations.md): Identify and mark computations intended for execution on worker cores.
+- [**outline-worker-core-computations**](passes/outline-worker-core-computations.md): Extract marked computations into separate functions.
 - [**one-shot-bufferize**](https://mlir.llvm.org/docs/Passes/#-one-shot-bufferize): Convert tensor operations to memory reference operations. Also bufferize function arguments.
 - [**buffer-results-to-out-params**](https://mlir.llvm.org/docs/Passes/#-drop-equivalent-buffer-results): Transform functions to use output parameters instead of returning results.
-- [**insert-explicit-data-movements**]: Insert allocation, copy and deallocation operations for data movement between management and worker cores, for all kernel function arguments.
-- [**assign-kernel-ids**]: Assign unique identifiers to each kernel function. Annotate the function and all its call sites with multivic.kernel_id attribute.
-- [**split-module**]: Split the module into a management core module and a worker core module. All kernel functions are moved to the worker core module. Everything else is put into the management core module.
+- [**insert-explicit-data-movements**](passes/insert-explicit-data-movements.md): Insert allocation, copy and deallocation operations for data movement between management and worker cores, for all kernel function arguments.
+- [**assign-kernel-ids**](passes/assign-kernel-ids.md): Assign unique identifiers to each kernel function. Annotate the function and all its call sites with `multivic.kernel_id` attribute.
+- [**split-module**](passes/split-module.md): Split the module into a management core module and a worker core module. All kernel functions are moved to the worker core module. Everything else is put into the management core module.
 
 ## Management Core Pipeline
 Input: Management Module as linalg on memref, Output: Management Module in llvm dialect
@@ -26,10 +26,10 @@ Lowering to LLVM dialect:
 - [**convert-arith-to-llvm**](https://mlir.llvm.org/docs/Passes/#-convert-arith-to-llvm): Lower arithmetic operations to LLVM dialect.
 - [**convert-math-to-llvm**](https://mlir.llvm.org/docs/Passes/#-convert-math-to-llvm): Lower math operations to LLVM dialect.
 - [**convert-cf-to-llvm**](https://mlir.llvm.org/docs/Passes/#-convert-cf-to-llvm): Lower control flow operations to LLVM dialect.
-- [**convert-multivic-to-llvm**] Lower MultiVic specific operations (alloc_spm, dealloc_spm) to function calls in LLVM dialect.
+- [**convert-multivic-to-llvm**](passes/convert-multivic-to-llvm.md): Lower MultiVic specific operations (alloc_spm, dealloc_spm) to function calls in LLVM dialect.
 - [**finalize-memref-to-llvm**](https://mlir.llvm.org/docs/Passes/#-finalize-memref-to-llvm): Finalize the conversion of memref types to LLVM dialect.
 - [**convert-func-to-llvm**](https://mlir.llvm.org/docs/Passes/#-convert-func-to-llvm): Lower function operations to LLVM dialect.
-- [**lower-worker-calls-to-launch-commands**]: Lower calls to worker core kernel functions into launch_kernel call with packed arguments and the assigned kernel ID.
+- [**lower-worker-calls-to-launch-commands**](passes/lower-worker-calls-to-launch-commands.md): Lower calls to worker core kernel functions into launch_kernel call with packed arguments and the assigned kernel ID.
 
 Final Cleanup Passes:
 - [**canonicalize**](https://mlir.llvm.org/docs/Passes/#-canonicalize): Perform canonicalization to simplify and optimize the IR.
@@ -48,7 +48,7 @@ Lowering to LLVM dialect:
 - [**convert-cf-to-llvm**](https://mlir.llvm.org/docs/Passes/#-convert-cf-to-llvm): Lower control flow operations to LLVM dialect.
 - [**finalize-memref-to-llvm**](https://mlir.llvm.org/docs/Passes/#-finalize-memref-to-llvm): Finalize the conversion of memref types to LLVM dialect.
 - [**convert-func-to-llvm**](https://mlir.llvm.org/docs/Passes/#-convert-func-to-llvm): Lower function operations to LLVM dialect.
-- [**generate-kernel-wrappers**]: Generate wrapper functions for each kernel function to handle argument unpacking. Also generates the kernel_table to look up kernel wrappers by their assigned kernel IDs.
+- [**generate-kernel-wrappers**](passes/generate-kernel-wrappers.md): Generate wrapper functions for each kernel function to handle argument unpacking. Also generates the kernel_table to look up kernel wrappers by their assigned kernel IDs.
 
 Final Cleanup Passes:
 - [**canonicalize**](https://mlir.llvm.org/docs/Passes/#-canonicalize): Perform canonicalization to simplify and optimize the IR.
