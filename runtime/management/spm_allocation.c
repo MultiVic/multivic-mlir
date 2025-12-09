@@ -61,6 +61,7 @@ void *alloc_spm(size_t size_bytes)
             current->is_free = false;
             return current->spm_addr;
         }
+        current = current->next;
     }
     return NULL; // No suitable block found
 }
