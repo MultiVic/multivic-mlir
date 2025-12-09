@@ -35,8 +35,8 @@ class ConvModel(nn.Module):
 def main(args):
     if args.model == "add":
         model = AddModel()
-        x = torch.randn(1, 3, 32, 32)
-        y = torch.randn(1, 3, 32, 32)
+        x = torch.randn(1, 1, 16, 16)
+        y = torch.randn(1, 1, 16, 16)
         sample_input = (x, y)
 
     elif args.model == "conv":
