@@ -1,14 +1,15 @@
 #pragma once
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
 
 typedef struct
 {
     void *allocatedPtr;
     void *alignedPtr;
-    size_t offset;
-    size_t sizes[4];
-    size_t strides[4];
+    int64_t offset;
+    int64_t sizes[4];
+    int64_t strides[4];
 } MemRefDescriptor;
 
 void allocate_buffer(float **buffer, size_t *shape, size_t num_dims);
