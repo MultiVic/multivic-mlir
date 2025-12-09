@@ -75,48 +75,18 @@ void memrefCopy(int64_t elemSize, UnrankedMemRefType *src, UnrankedMemRefType *d
         return;
     }
 
-    // Strided copy for higher ranks
-    int64_t indices[MAX_RANK] = {0};
-    int64_t srcStrides[MAX_RANK];
-    int64_t dstStrides[MAX_RANK];
-
-    // Initialize strides
+    int64_t totalElements = 1;
+    // TODO For now assume contiguous layout and do a single bulk copy
+    // In the future, check if strided copy is necessary
     for (int rankp = 0; rankp < rank; ++rankp)
     {
-        srcStrides[rankp] = srcRawStrides[rankp] * elemSize;
-        dstStrides[rankp] = dstRawStrides[rankp] * elemSize;
-    }
-
-    int64_t readIndex = 0, writeIndex = 0;
-    for (;;)
-    {
-        // Copy over the element, byte by byte.
-        memcpy(dstPtr + writeIndex, srcPtr + readIndex, elemSize);
-
-        // Advance indices
-        for (int64_t axis = rank - 1; axis >= 0; --axis)
+        if (srcSizes[rankp] != dstSizes[rankp])
         {
-            indices[axis]++;
-
-            readIndex += srcStrides[axis];
-            writeIndex += dstStrides[axis];
-
-            // End of dimension not reached, continue copying
-            if (indices[axis] < srcSizes[axis])
-            {
-                break;
-            }
-
-            // Finished the last dimension (axis 0), we're done
-            if (axis == 0)
-            {
-                return;
-            }
-
-            // Going to next dimension, reset current axis
-            indices[axis] = 0;
-            readIndex -= srcSizes[axis] * srcStrides[axis];
-            writeIndex -= dstSizes[axis] * dstStrides[axis];
+            // Size mismatch
+            return;
         }
+        totalElements *= srcSizes[rankp];
     }
+
+    memcpy(dstPtr, srcPtr, totalElements * elemSize);
 }
