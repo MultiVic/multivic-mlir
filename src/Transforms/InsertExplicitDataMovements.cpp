@@ -111,7 +111,8 @@ struct InsertExplicitDataMovementsPass
                     auto [operand, canonicalType] = pair;
 
                     // Check access mode from Callee
-                    StringRef access = "read"; // Default for existing args, to ensure copy-in if nothing is specified
+                    StringRef access = "write"; // XXX Unmarked arguments are assumed to be outputs added by the
+                                                // buffer-results-to-out-params pass, not necessarily safe to assume
 
                     // Attempt to get the attribute
                     if (auto attr = kernel.getArgAttrOfType<StringAttr>(idx, "multivic.access"))
