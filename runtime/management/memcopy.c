@@ -5,11 +5,32 @@
 #define MAX_RANK 8 // Maximum supported rank for memrefs, should be sufficient for most ML use cases
 
 // -- Helper Functions --
-// Simple byte-wise memcpy for the management core
+// Optimized memcpy using 32-bit word copies when aligned
 void *memcpy(void *dest, const void *src, size_t n)
 {
     uint8_t *d = (uint8_t *)dest;
     const uint8_t *s = (const uint8_t *)src;
+
+    // Check if both pointers are 4-byte aligned and size is sufficient
+    if (n >= 4 && ((uintptr_t)d & 3) == 0 && ((uintptr_t)s & 3) == 0)
+    {
+        // Copy 32-bit words
+        uint32_t *d32 = (uint32_t *)d;
+        const uint32_t *s32 = (const uint32_t *)s;
+        size_t words = n / 4;
+
+        while (words--)
+        {
+            *d32++ = *s32++;
+        }
+
+        // Handle remaining bytes
+        d = (uint8_t *)d32;
+        s = (const uint8_t *)s32;
+        n &= 3;
+    }
+
+    // Copy remaining bytes
     while (n--)
     {
         *d++ = *s++;
@@ -17,13 +38,35 @@ void *memcpy(void *dest, const void *src, size_t n)
     return dest;
 }
 
-// Simple byte-wise memset, management core sets bytes to a given value
+// Optimized memset using 32-bit word writes when aligned
 void *memset(void *dst, int c, size_t n)
 {
     uint8_t *d = (uint8_t *)dst;
+    uint8_t byte = (uint8_t)c;
+
+    // Check if pointer is 4-byte aligned and size is sufficient
+    if (n >= 4 && ((uintptr_t)d & 3) == 0)
+    {
+        // Create 32-bit pattern
+        uint32_t word = (uint32_t)byte | ((uint32_t)byte << 8) |
+                        ((uint32_t)byte << 16) | ((uint32_t)byte << 24);
+        uint32_t *d32 = (uint32_t *)d;
+        size_t words = n / 4;
+
+        while (words--)
+        {
+            *d32++ = word;
+        }
+
+        // Handle remaining bytes
+        d = (uint8_t *)d32;
+        n &= 3;
+    }
+
+    // Set remaining bytes
     while (n--)
     {
-        *d++ = (uint8_t)c;
+        *d++ = byte;
     }
     return dst;
 }
@@ -76,8 +119,13 @@ void memrefCopy(int64_t elemSize, UnrankedMemRefType *src, UnrankedMemRefType *d
     }
 
     int64_t totalElements = 1;
-    // TODO For now assume contiguous layout and do a single bulk copy
-    // In the future, check if strided copy is necessary
+    // TODO: Further optimizations to consider:
+    // 1. Use 64-bit word copies for better performance on 64-bit architectures
+    // 2. Implement loop unrolling for very large copies
+    // 3. Use SIMD instructions if available (vector loads/stores)
+    // 4. For strided copies, optimize based on stride patterns
+    // 5. Consider cache-aware copying for large buffers
+    // 6. Use DMA if available on the target hardware
     for (int rankp = 0; rankp < rank; ++rankp)
     {
         if (srcSizes[rankp] != dstSizes[rankp])
