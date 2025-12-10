@@ -82,4 +82,15 @@ def LowerWorkerCallsToLaunchCommands : Pass<"lower-worker-calls-to-launch-comman
   let dependentDialects = ["::mlir::LLVM::LLVMDialect"];
 }
 
+def RemoveRedundantCopies : Pass<"remove-redundant-copies", "::mlir::ModuleOp"> {
+  let summary = "Remove redundant memref.copy operations.";
+  let description = [{
+    Removes redundant memref.copy operations that copy data from a buffer to a temporary buffer and then to another buffer without any intermediate use.
+    A -> Temp -> B  becomes A -> B. memref.cast operations between copies are also handled.
+  }];
+
+  let constructor = "::mlir::multivic::createRemoveRedundantCopiesPass()";
+  let dependentDialects = ["::mlir::memref::MemRefDialect"];
+}
+
 #endif // MULTIVIC_TRANSFORMS_PASSES_TD

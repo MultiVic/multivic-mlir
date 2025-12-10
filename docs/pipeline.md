@@ -12,6 +12,7 @@ Input: StableHLO model, Output: Management and Worker Modules as linalg on memre
 - [**one-shot-bufferize**](https://mlir.llvm.org/docs/Passes/#-one-shot-bufferize): Convert tensor operations to memory reference operations. Also bufferize function arguments.
 - [**buffer-results-to-out-params**](https://mlir.llvm.org/docs/Passes/#-drop-equivalent-buffer-results): Transform functions to use output parameters instead of returning results.
 - [**insert-explicit-data-movements**](passes/insert-explicit-data-movements.md): Insert allocation, copy and deallocation operations for data movement between management and worker cores, for all kernel function arguments.
+- [**remove-redundant-copies**](passes/remove-redundant-copies.md): Remove memref.copy operations which copy to a temp buffer which is never used. A -> temp -> B becomes A -> B. If the temp buffer is only casted the temp is still considered redundant.
 - [**assign-kernel-ids**](passes/assign-kernel-ids.md): Assign unique identifiers to each kernel function. Annotate the function and all its call sites with `multivic.kernel_id` attribute.
 - [**split-module**](passes/split-module.md): Split the module into a management core module and a worker core module. All kernel functions are moved to the worker core module. Everything else is put into the management core module.
 
