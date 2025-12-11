@@ -35,8 +35,8 @@ class ConvModel(nn.Module):
 def main(args):
     if args.model == "add":
         model = AddModel()
-        x = torch.randn(1, 3, 32, 32)
-        y = torch.randn(1, 3, 32, 32)
+        x = torch.randn(1, 1, 16, 16)
+        y = torch.randn(1, 1, 16, 16)
         sample_input = (x, y)
 
     elif args.model == "conv":
@@ -93,7 +93,7 @@ def export_manifest(input_shapes, output_shapes, filename_prefix):
         f_header.write(f"#define {header_guard}\n\n")
         f_header.write("#include <stddef.h>\n")
         f_header.write("#include <stdint.h>\n")
-        f_header.write("#include \"mvm_runtime.h\"\n\n")
+        f_header.write("#include \"mvm_management_runtime.h\"\n\n")
         
         f_header.write("// IMPORTANT: This file is auto-generated. Do not edit manually.\n\n")
 

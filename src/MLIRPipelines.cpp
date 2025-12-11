@@ -1,9 +1,11 @@
 #include "multivic/MLIRPipelines.h"
 
+// #include "mlir/Conversion/LLVMCommon/LoweringOptions.h"
+#include "mlir/Conversion/Passes.h"
 #include "mlir/Pass/PassManager.h"
 #include "mlir/Pass/PassRegistry.h"
+#include "mlir/Transforms/Passes.h"
 #include "multivic/Dialect/MultiVicDialect.h"
-#include "multivic/MLIRPipelines.h"
 #include "llvm/Support/FileSystem.h"
 
 MLIRPipelines::MLIRPipelines(mlir::MLIRContext *mlirContextPtr, const std::string &intermediateIRDir)
@@ -33,15 +35,20 @@ void MLIRPipelines::applyMLIRPipelineWithSplit(mlir::OwningOpRef<mlir::ModuleOp>
             nullptr, [](mlir::Pass *pass, mlir::Operation *op) { return true; }, true, true, false, irSubdir);
     }
 
-    std::string pipelineStr = "cse,"
-                              "func.func(stablehlo-legalize-to-linalg),"
-                              "func.func(linalg-fuse-elementwise-ops),"
-                              "func.func(mark-worker-core-computations),"
-                              "outline-worker-core-computations,"
-                              "one-shot-bufferize{bufferize-function-boundaries},"
-                              "func.func(insert-explicit-data-movements),"
-                              "buffer-results-to-out-params{hoist-static-allocs=true},"
-                              "split-module";
+    std::string pipelineStr =
+        "cse,"
+        "func.func(stablehlo-legalize-to-linalg),"
+        "func.func(linalg-fuse-elementwise-ops),"
+        "func.func(mark-worker-core-computations),"
+        "outline-worker-core-computations,"
+        "one-shot-bufferize{bufferize-function-boundaries},"
+        "buffer-results-to-out-params{hoist-static-allocs=true}," // Important to run this before the
+                                                                  // insert-explicit-data-movements pass (to insert
+                                                                  // copies around the out params)
+        "insert-explicit-data-movements,"
+        "remove-redundant-copies,"
+        "assign-kernel-ids,"
+        "split-module";
 
     // Parse pipeline
     if (mlir::failed(mlir::parsePassPipeline(pipelineStr, pm)))
@@ -103,15 +110,15 @@ void MLIRPipelines::applyMLIRPipelineWorkerCores(mlir::OwningOpRef<mlir::ModuleO
                            "expand-strided-metadata,"
                            "lower-affine,"
                            "convert-scf-to-cf,"
-                           "func.func(llvm-request-c-wrappers)," // XXX Be careful, to apply the same transformation to
-                                                                 // the kernel stub, as to the actual kernel
                            "convert-arith-to-llvm,"
                            "convert-math-to-llvm,"
                            "convert-cf-to-llvm,"
                            "finalize-memref-to-llvm,"
                            "convert-func-to-llvm,"
+                           "generate-kernel-wrappers,"
                            "canonicalize,"
                            "reconcile-unrealized-casts";
+
     // Parse pipeline
     if (mlir::failed(mlir::parsePassPipeline(pipeline, pm)))
     {
@@ -145,13 +152,13 @@ void MLIRPipelines::applyMLIRPipelineManagementCore(mlir::OwningOpRef<mlir::Modu
                            "expand-strided-metadata,"
                            "lower-affine,"
                            "convert-scf-to-cf,"
-                           "func.func(llvm-request-c-wrappers)," // XXX Be careful, to apply the same transformation to
-                                                                 // the kernel stub, as to the actual kernel
                            "convert-arith-to-llvm,"
                            "convert-math-to-llvm,"
                            "convert-cf-to-llvm,"
+                           "convert-multivic-to-llvm,"
                            "finalize-memref-to-llvm,"
                            "convert-func-to-llvm,"
+                           "lower-worker-calls-to-launch-commands,"
                            "canonicalize,"
                            "reconcile-unrealized-casts";
     // Parse pipeline
@@ -213,7 +220,6 @@ void MLIRPipelines::applyMLIRPipelineSingleCore(mlir::OwningOpRef<mlir::ModuleOp
                            "expand-strided-metadata,"
                            "lower-affine,"
                            "convert-scf-to-cf,"
-                           "func.func(llvm-request-c-wrappers),"
                            "convert-arith-to-llvm,"
                            "convert-math-to-llvm,"
                            "convert-cf-to-llvm,"

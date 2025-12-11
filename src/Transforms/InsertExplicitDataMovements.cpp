@@ -26,64 +26,191 @@ struct InsertExplicitDataMovementsPass
 
     void runOnOperation() override
     {
-        func::FuncOp funcOp = getOperation();
-        ModuleOp module = funcOp->getParentOfType<ModuleOp>();
+        ModuleOp module = getOperation();
+        SymbolTable symbolTable(module);
+        MLIRContext *ctx = &getContext();
 
-        // Find all worker core kernel calls
-        std::vector<func::CallOp> workerCoreCalls;
-        funcOp.walk([&](func::CallOp callOp) {
-            auto callee = module.lookupSymbol<func::FuncOp>(callOp.getCallee());
-            if (callee && callee->hasAttr("multivic.worker_kernel"))
+        // Identify all Worker Kernels
+        std::vector<func::FuncOp> kernels;
+        module.walk([&](func::FuncOp funcOp) {
+            if (funcOp->hasAttr("multivic.worker_kernel"))
             {
-                workerCoreCalls.push_back(callOp);
+                kernels.push_back(funcOp);
             }
         });
 
-        for (auto callOp : workerCoreCalls)
+        for (func::FuncOp kernel : kernels)
         {
-            OpBuilder builder(callOp);
-            Location loc = callOp.getLoc();
-
-            SmallVector<Value> scratchpadBuffers;
-
-            // Allocate buffers in the scratchpad
-            // TODO maybe replace attribute with custom op multivic.alloc_scratchpad
-            for (Value operand : callOp.getOperands())
+            // Create canonical type for kernel input types
+            SmallVector<Type> canonicalInputTypes;
+            for (Type t : kernel.getArgumentTypes())
             {
-                auto stridedType = cast<MemRefType>(operand.getType());
-
-                auto allocType = MemRefType::get(stridedType.getShape(), stridedType.getElementType());
-
-                auto allocOp = builder.create<multivic::AllocSPMOp>(loc, allocType, ValueRange{}, IntegerAttr());
-
-                Value castedAlloc = builder.create<memref::CastOp>(loc, stridedType, allocOp.getMemref());
-                scratchpadBuffers.push_back(castedAlloc);
-
-                // Copy from original buffer to scratchpad buffer
-                builder.create<memref::CopyOp>(loc, operand, allocOp.getMemref());
+                if (auto mrt = dyn_cast<MemRefType>(t))
+                {
+                    // Create MemRef with same shape/element, but Default (Identity) Layout
+                    canonicalInputTypes.push_back(MemRefType::get(mrt.getShape(), mrt.getElementType()));
+                }
+                else
+                {
+                    canonicalInputTypes.push_back(t);
+                }
             }
 
-            // Create new call operation with scratchpad buffers as operands
-            auto newCallOp =
-                builder.create<func::CallOp>(loc, callOp.getCallee(), callOp.getResultTypes(), scratchpadBuffers);
-
-            builder.setInsertionPointAfter(newCallOp);
-
-            // Copy back results from scratchpad buffers to original buffers
-            for (auto [originalResult, newResult] : llvm::zip(callOp.getOperands(), scratchpadBuffers))
+            // Same canonicallization for result types
+            SmallVector<Type> canonicalResultTypes;
+            for (Type t : kernel.getResultTypes())
             {
-                builder.create<memref::CopyOp>(loc, newResult, originalResult);
+                if (auto mrt = dyn_cast<MemRefType>(t))
+                {
+                    canonicalResultTypes.push_back(MemRefType::get(mrt.getShape(), mrt.getElementType()));
+                }
+                else
+                {
+                    canonicalResultTypes.push_back(t);
+                }
             }
 
-            // Deallocate scratchpad buffers
-            for (Value buffer : scratchpadBuffers)
+            // --- Update the Kernel (Callee) ---
+            // Update the function type to use the canonical types
+            auto newFuncType = FunctionType::get(ctx, canonicalInputTypes, canonicalResultTypes);
+            kernel.setType(newFuncType);
+
+            // Update the entry block arguments to match
+            Block &entryBlock = kernel.front();
+            for (unsigned i = 0; i < entryBlock.getNumArguments(); ++i)
             {
-                builder.create<multivic::DeallocSPMOp>(loc, buffer);
+                entryBlock.getArgument(i).setType(canonicalInputTypes[i]);
             }
 
-            // // Erase the original call operation
-            callOp->replaceAllUsesWith(newCallOp);
-            callOp.erase();
+            // --- Update all Call Sites (Host) ---
+            // Find all calls to this kernel and insert the data movement adapters
+            auto uses = symbolTable.getSymbolUses(kernel, module);
+            if (!uses)
+                continue;
+
+            // Collect calls to vector to avoid iterator invalidation
+            std::vector<func::CallOp> callsToUpdate;
+            for (auto use : *uses)
+            {
+                if (auto callOp = dyn_cast<func::CallOp>(use.getUser()))
+                {
+                    callsToUpdate.push_back(callOp);
+                }
+            }
+
+            for (func::CallOp callOp : callsToUpdate)
+            {
+                OpBuilder builder(callOp);
+                Location loc = callOp.getLoc();
+
+                SmallVector<Value> scratchpadBuffers;
+
+                // 1. Alloc & Copy (Host -> Scratchpad)
+                for (auto [idx, pair] : llvm::enumerate(llvm::zip(callOp.getOperands(), canonicalInputTypes)))
+                {
+                    auto [operand, canonicalType] = pair;
+
+                    // Check access mode from Callee
+                    StringRef access = "write"; // XXX Unmarked arguments are assumed to be outputs added by the
+                                                // buffer-results-to-out-params pass, not necessarily safe to assume
+
+                    // Attempt to get the attribute
+                    if (auto attr = kernel.getArgAttrOfType<StringAttr>(idx, "multivic.access"))
+                    {
+                        access = attr.getValue();
+                    }
+
+                    if (auto memrefType = dyn_cast<MemRefType>(canonicalType))
+                    {
+                        auto allocOp =
+                            builder.create<multivic::AllocSPMOp>(loc, memrefType, ValueRange{}, IntegerAttr());
+
+                        scratchpadBuffers.push_back(allocOp.getMemref());
+
+                        // SMART COPY IN:
+                        // Copy if it is "read" OR "read_write".
+                        // Do NOT copy if it is "write" (Result Buffer).
+                        if (access == "read" || access == "read_write")
+                        {
+                            builder.create<memref::CopyOp>(loc, operand, allocOp.getMemref());
+                        }
+                    }
+                    else
+                    {
+                        scratchpadBuffers.push_back(operand);
+                    }
+                }
+
+                // 2. Perform the Call (Canonical -> Canonical)
+                auto newCallOp =
+                    builder.create<func::CallOp>(loc, kernel.getSymName(), canonicalResultTypes, scratchpadBuffers);
+
+                builder.setInsertionPointAfter(newCallOp);
+
+                // 3. Copy Back (Scratchpad -> Host)
+                // In bufferization, output buffers are usually passed as args.
+                // We copy from the scratchpad buffer back to the original host buffer.
+                // Note: We use the scratchpad buffers used as arguments for the copy source.
+                // (If the kernel returns new memrefs, you'd use newCallOp.getResults())
+                int argIdx = 0;
+                for (Value originalOperand : callOp.getOperands())
+                {
+                    if (isa<MemRefType>(originalOperand.getType()))
+                    {
+                        Value spadBuffer = scratchpadBuffers[argIdx];
+
+                        // Default to "write" if no attribute is found, ensuring copy-back
+                        StringRef access = "write";
+
+                        // Check the attribute on the kernel function
+                        if (auto attr = kernel.getArgAttrOfType<StringAttr>(argIdx, "multivic.access"))
+                        {
+                            access = attr.getValue();
+                        }
+
+                        // SMART COPY BACK logic:
+                        // Copy if "write" (Result) OR "read_write" (Accumulator/In-Out)
+                        // Do NOT copy if "read" (Input)
+                        if (access == "write" || access == "read_write")
+                        {
+                            builder.create<memref::CopyOp>(loc, spadBuffer, originalOperand);
+                        }
+                    }
+                    argIdx++;
+                }
+
+                // 4. Dealloc
+                for (Value buffer : scratchpadBuffers)
+                {
+                    if (isa<MemRefType>(buffer.getType()))
+                    {
+                        builder.create<multivic::DeallocSPMOp>(loc, buffer);
+                    }
+                }
+
+                // 5. Reconnect Host Dataflow
+                // The old call returned 'Strided MemRefs'. The new call returns 'Canonical MemRefs'.
+                // To replace uses, we must Cast the new Canonical results back to Strided.
+                if (callOp.getNumResults() > 0)
+                {
+                    SmallVector<Value> replacements;
+                    for (auto [newResult, oldResult] : llvm::zip(newCallOp.getResults(), callOp.getResults()))
+                    {
+                        if (newResult.getType() != oldResult.getType())
+                        {
+                            Value cast = builder.create<memref::CastOp>(loc, oldResult.getType(), newResult);
+                            replacements.push_back(cast);
+                        }
+                        else
+                        {
+                            replacements.push_back(newResult);
+                        }
+                    }
+                    callOp->replaceAllUsesWith(replacements);
+                }
+
+                callOp.erase();
+            }
         }
     }
 };

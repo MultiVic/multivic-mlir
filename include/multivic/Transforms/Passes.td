@@ -1,5 +1,5 @@
-#ifndef MULTIVIC_PASSES_TD
-#define MULTIVIC_PASSES_TD
+#ifndef MULTIVIC_TRANSFORMS_PASSES_TD
+#define MULTIVIC_TRANSFORMS_PASSES_TD
 
 include "mlir/Pass/PassBase.td"
 
@@ -25,7 +25,7 @@ def OutlineWorkerCoreComputations : Pass<"outline-worker-core-computations", "::
   let dependentDialects = ["::mlir::func::FuncDialect"];
 }
 
-def InsertExplicitDataMovements : Pass<"insert-explicit-data-movements", "::mlir::func::FuncOp"> {
+def InsertExplicitDataMovements : Pass<"insert-explicit-data-movements", "::mlir::ModuleOp"> {
   let summary = "Insert allocs and copies for data movement.";
   let description = [{
     Explicitly manages data movement between DRAM and Worker Core Scratchpads.
@@ -49,4 +49,48 @@ def SplitModule : Pass<"split-module", "::mlir::ModuleOp"> {
   let dependentDialects = ["::mlir::func::FuncDialect"];
 }
 
-#endif // MULTIVIC_PASSES_TD
+def AssignKernelIDs : Pass<"assign-kernel-ids", "::mlir::ModuleOp"> {
+  let summary = "Assign unique kernel IDs to worker core functions.";
+  let description = [{
+    Assigns unique kernel IDs to functions intended to run on the worker core.
+    The ids will be used to launch the kernels from the management core.
+  }];
+
+  let constructor = "::mlir::multivic::createAssignKernelIDsPass()";
+  let dependentDialects = ["::mlir::func::FuncDialect"];
+}
+
+def GenerateKernelWrappers : Pass<"generate-kernel-wrappers", "::mlir::ModuleOp"> {
+  let summary = "Generate kernel wrapper functions for worker core functions.";
+  let description = [{
+    Generates wrapper functions for each worker core function. Adds a kernel table and does the 
+    unpacking of arguments from a flat buffer to the kernel function signature.
+  }];
+
+  let constructor = "::mlir::multivic::createGenerateKernelWrappersPass()";
+  let dependentDialects = ["::mlir::LLVM::LLVMDialect"];
+}
+
+def LowerWorkerCallsToLaunchCommands : Pass<"lower-worker-calls-to-launch-commands", "::mlir::ModuleOp"> {
+  let summary = "Lower worker core function calls to launch commands.";
+  let description = [{
+    Lowers calls to worker core functions into calls of launch_kernel. Passes the kernel ID and packs a flat
+    buffer of arguments.
+  }];
+
+  let constructor = "::mlir::multivic::createLowerWorkerCallsToLaunchCommandsPass()";
+  let dependentDialects = ["::mlir::LLVM::LLVMDialect"];
+}
+
+def RemoveRedundantCopies : Pass<"remove-redundant-copies", "::mlir::ModuleOp"> {
+  let summary = "Remove redundant memref.copy operations.";
+  let description = [{
+    Removes redundant memref.copy operations that copy data from a buffer to a temporary buffer and then to another buffer without any intermediate use.
+    A -> Temp -> B  becomes A -> B. memref.cast operations between copies are also handled.
+  }];
+
+  let constructor = "::mlir::multivic::createRemoveRedundantCopiesPass()";
+  let dependentDialects = ["::mlir::memref::MemRefDialect"];
+}
+
+#endif // MULTIVIC_TRANSFORMS_PASSES_TD

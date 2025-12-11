@@ -19,27 +19,34 @@ cmake --build build/
 ./build/mvm_compile <options> <input_file (stablehlo)>
 ```
 
+## Compiler Flow
+The compiler takes StableHLO files as input and generates object files. First MLIR passes are applied optimizing the model and lowering down to the LLVM dialect. The LLVM dialect is then converted to LLVM IR and compiled to object files using the LLVM backend.
+
+The MLIR pipeline is described in [here](docs/pipeline.md). Custom passes are documented in `docs/passes/`.
+
 ### CLI Options
 - `--intermediate-ir-dir=<dir>`: Dump the IR after each pass into the specified directory. As a side effect, multithreading of mvm_compile is disabled, to enable the generation of intermediate IRs.
-- `-o`: Output path and filename for the generated object file. **Required.**
+- `-o`: Output directory for the generated object file(s). **Required.**
 - `--target=<target>`: Specify the target architecture for code generation. Supported targets are `host` (default), `riscv32-baremetal` and `multivic`. `multivic` enables all the hardware specific compilations. The other targets compile for single-core execution and are only for testing purposes.
 
 
-## Lowering Pipeline
+## Scripts
+The `scripts/create_sample_stablehlo.py` script is provided to create sample StableHLO files for testing the compiler. It generates a StableHLO file containing a simple computation graph, using pytorch and jax. The model weights are stored in the StableHLO file. Additionally the script generates a mainfest C header file, which contains metadata about the model, such as input and output shapes.
 
-1. Input Dialect: StableHLO, Lower to linalg on Tensors
-2. Use custom multivic dialect and transformation passes to split computations from data movement
-3. Bufferize to linalg on memref
-4. Lower to LLVM Dialect, consists of multiple steps:
-    - linalg to affine loops
-    - affine to scf (structured control flow)
-    - scf to cf
-    - request-c-wrappers
-    - arith to llvm
-    - math to llvm
-    - cf to llvm
-    - memref to llvm
-    - canonicalize
+### Usage
+```bash
+cd scripts
+python3 -m venv venv # Create virtual environment
 
-5. After exiting the MLIR framework in the llvm dialect, convert to LLVM IR.
-6. Use LLVM to generate target-specific object code.
+source venv/bin/activate # Activate virtual environment
+pip install -r requirements.txt # Install dependencies
+
+python create_sample_stablehlo.py --output_prefix <output_prefix> --model <model_name>
+```
+Output files will be created with the specified `<output_prefix>`, e.g., data/test-input/add_op will create `data/test-input/add_op_stablehlo.mlir` and `data/test-input/add_op_manifest.h`.
+
+Currently supported models are:
+- add: Element-wise addition of two tensors.
+- conv: Single 2D convolution layer.
+- resnet18: ResNet-18 image classification model.
+
