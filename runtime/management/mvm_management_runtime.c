@@ -9,6 +9,5 @@ void allocate_buffer(float **buffer, size_t *shape, size_t num_dims)
         total_size *= shape[i];
     }
     // TODO Assuming float data type for now
-    // TODO malloc implementation for multivic needed
     *buffer = (float *)malloc(total_size * sizeof(float));
 }
