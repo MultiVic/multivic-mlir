@@ -1,4 +1,5 @@
 #include "memcopy.h"
+#include "dma.h"
 #include <stddef.h>
 #include <stdint.h>
 
@@ -8,33 +9,10 @@
 // Optimized memcpy using 32-bit word copies when aligned
 void *memcpy(void *dest, const void *src, size_t n)
 {
-    uint8_t *d = (uint8_t *)dest;
-    const uint8_t *s = (const uint8_t *)src;
+    dma_configure((uint32_t)src, (uint32_t)dest, (uint32_t)n);
+    dma_start();
+    dma_wait_for_status(dmaStatusDone);
 
-    // Check if both pointers are 4-byte aligned and size is sufficient
-    if (n >= 4 && ((uintptr_t)d & 3) == 0 && ((uintptr_t)s & 3) == 0)
-    {
-        // Copy 32-bit words
-        uint32_t *d32 = (uint32_t *)d;
-        const uint32_t *s32 = (const uint32_t *)s;
-        size_t words = n / 4;
-
-        while (words--)
-        {
-            *d32++ = *s32++;
-        }
-
-        // Handle remaining bytes
-        d = (uint8_t *)d32;
-        s = (const uint8_t *)s32;
-        n &= 3;
-    }
-
-    // Copy remaining bytes
-    while (n--)
-    {
-        *d++ = *s++;
-    }
     return dest;
 }
 
@@ -48,8 +26,7 @@ void *memset(void *dst, int c, size_t n)
     if (n >= 4 && ((uintptr_t)d & 3) == 0)
     {
         // Create 32-bit pattern
-        uint32_t word = (uint32_t)byte | ((uint32_t)byte << 8) |
-                        ((uint32_t)byte << 16) | ((uint32_t)byte << 24);
+        uint32_t word = (uint32_t)byte | ((uint32_t)byte << 8) | ((uint32_t)byte << 16) | ((uint32_t)byte << 24);
         uint32_t *d32 = (uint32_t *)d;
         size_t words = n / 4;
 
