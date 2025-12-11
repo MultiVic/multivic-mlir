@@ -42,9 +42,11 @@ void MLIRPipelines::applyMLIRPipelineWithSplit(mlir::OwningOpRef<mlir::ModuleOp>
         "func.func(mark-worker-core-computations),"
         "outline-worker-core-computations,"
         "one-shot-bufferize{bufferize-function-boundaries},"
+        "drop-equivalent-buffer-results,"
         "buffer-results-to-out-params{hoist-static-allocs=true}," // Important to run this before the
-                                                                  // insert-explicit-data-movements pass (to insert
-                                                                  // copies around the out params)
+                                                                  // insert-explicit-data-movements pass (to
+                                                                  // insert copies around the out params)
+        "infer-kernel-access-attributes,"
         "insert-explicit-data-movements,"
         "remove-redundant-copies,"
         "assign-kernel-ids,"
@@ -109,6 +111,7 @@ void MLIRPipelines::applyMLIRPipelineWorkerCores(mlir::OwningOpRef<mlir::ModuleO
     std::string pipeline = "func.func(convert-linalg-to-affine-loops),"
                            "expand-strided-metadata,"
                            "lower-affine,"
+                           // "memref-expand,"
                            "convert-scf-to-cf,"
                            "convert-arith-to-llvm,"
                            "convert-math-to-llvm,"
