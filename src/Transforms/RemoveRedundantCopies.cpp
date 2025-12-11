@@ -98,6 +98,20 @@ struct ForwardCopyPattern : public OpRewritePattern<memref::CopyOp>
                 return failure();
         }
 
+        // Check if B already exists at the location of A->temp copy
+        // BlockArguments always dominate everything in the block, operations need a check
+        if (auto finalDestOp = finalDest.getDefiningOp())
+        {
+            DominanceInfo domInfo(finalDestOp->getParentOp());
+            if (!domInfo.properlyDominates(finalDestOp, copyInOp))
+            {
+                // The final destination is not dominated by the first copy
+                return failure();
+            }
+            // Note: BlockArguments don't have a definingOp, but they naturally dominate
+            // instructions in the block, so we skip the check for them.
+        }
+
         // Forward the copy from A -> B
         Value newTarget = finalDest;
 
