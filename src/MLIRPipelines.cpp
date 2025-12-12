@@ -110,19 +110,22 @@ void MLIRPipelines::applyMLIRPipelineWorkerCores(mlir::OwningOpRef<mlir::ModuleO
     }
 
     // Define pipeline passes with strings (mlir-opt Syntax)
-    std::string pipeline = "func.func(convert-linalg-to-affine-loops),"
-                           "expand-strided-metadata,"
-                           "lower-affine,"
-                           // "memref-expand,"
-                           "convert-scf-to-cf,"
-                           "convert-arith-to-llvm,"
-                           "convert-math-to-llvm,"
-                           "convert-cf-to-llvm,"
-                           "finalize-memref-to-llvm,"
-                           "convert-func-to-llvm,"
-                           "generate-kernel-wrappers,"
-                           "canonicalize,"
-                           "reconcile-unrealized-casts";
+    std::string pipeline =
+        "func.func(buffer-hoisting),"
+        "func.func(promote-buffers-to-stack{max-alloc-size-in-bytes=65536})," // XXX Be careful with stack overflow
+        "func.func(convert-linalg-to-affine-loops),"
+        "expand-strided-metadata,"
+        "lower-affine,"
+        // "memref-expand,"
+        "convert-scf-to-cf,"
+        "convert-arith-to-llvm,"
+        "convert-math-to-llvm,"
+        "convert-cf-to-llvm,"
+        "finalize-memref-to-llvm,"
+        "convert-func-to-llvm,"
+        "generate-kernel-wrappers,"
+        "canonicalize,"
+        "reconcile-unrealized-casts";
 
     // Parse pipeline
     if (mlir::failed(mlir::parsePassPipeline(pipeline, pm)))
