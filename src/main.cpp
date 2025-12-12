@@ -1,3 +1,4 @@
+#include "multivic/Analysis/Passes.h"
 #include "multivic/Conversion/Passes.h"
 #include "multivic/Dialect/MultiVicDialect.h"
 #include "multivic/MLIRPipelines.h"
@@ -52,6 +53,7 @@ int main(int argc, char **argv)
     mlir::registerAllPasses();
     mlir::stablehlo::registerStablehloLinalgTransformsPasses();
 
+    mlir::multivic::registerMultivicAnalysisPasses();
     mlir::multivic::registerMultivicTransformsPasses();
     mlir::multivic::registerMultivicConversionPasses();
 

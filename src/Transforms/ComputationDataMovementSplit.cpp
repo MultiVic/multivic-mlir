@@ -163,33 +163,6 @@ struct OutlineWorkerCoreComputationsPass
             kernelFunc->setAttr("multivic.worker_kernel", hostBuilder.getUnitAttr());
             kernelFunc->setAttr("llvm.bareptr", hostBuilder.getUnitAttr());
 
-            // -- Annotate the arguments with their access mode --
-            SmallVector<Attribute> argAttrs;
-
-            for (Value dep : dynamicOperands)
-            {
-                StringRef accessMode = "read"; // Default
-
-                if (linalgOp)
-                {
-                    // Check if it's in the 'outs' (inits) list
-                    if (llvm::is_contained(linalgOp.getDpsInits(), dep))
-                    {
-                        accessMode = "read_write";
-                        // Note: It's technically Read-Write because linalg might accumulate
-                        // into it. If we wanted strictly "write_only", we'd check if
-                        // the block argument is used, but "read_write" is safe for now.
-                    }
-                }
-
-                // Create the attribute { multivic.access = "..." }
-                NamedAttribute attr =
-                    NamedAttribute(StringAttr::get(context, "multivic.access"), StringAttr::get(context, accessMode));
-                argAttrs.push_back(DictionaryAttr::get(context, {attr}));
-            }
-
-            kernelFunc.setAllArgAttrs(argAttrs);
-
             // In the host function, replace the original operation with a call to the new kernel function
             auto callOp = hostBuilder.create<func::CallOp>(loc, kernelFunc, dynamicOperands);
             op->replaceAllUsesWith(callOp);

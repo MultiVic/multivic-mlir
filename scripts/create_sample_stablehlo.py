@@ -41,7 +41,7 @@ def main(args):
 
     elif args.model == "conv":
         model = ConvModel()
-        x = torch.randn(1, 1, 32, 32)
+        x = torch.arange(32 * 32, dtype=torch.float32).reshape(1, 1, 32, 32)
         sample_input = (x,)
     
     elif args.model == "resnet18":
@@ -53,7 +53,7 @@ def main(args):
     else:
         raise ValueError("Unsupported model type")
     
-    export_via_jax(model, sample_input, args.output_prefix)
+    export_via_jax(model, sample_input, args.output_prefix, print_sample=args.print_sample)
     export_manifest(
         [list(inp.shape) for inp in sample_input],
         [list(model(*sample_input).shape)],
@@ -130,8 +130,12 @@ def export_manifest(input_shapes, output_shapes, filename_prefix):
         f_header.write(f"#endif // {header_guard}\n")
 
 
-def export_via_jax(model, sample_input, filename_prefix):
+def export_via_jax(model, sample_input, filename_prefix, print_sample=False):
     output = model(*sample_input)
+    if print_sample:
+        print("Sample input:", sample_input)
+        print("Sample output:", output)
+    
     weights, jfunc = tx.extract_jax(model)
 
     def jfunc_inlined(args):
@@ -169,6 +173,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Create sample StableHLO files from PyTorch models.")
     parser.add_argument("--model", type=str, choices=["add", "conv", "resnet18"], required=True, help="The model to export.")
     parser.add_argument("--output_prefix", type=str, required=True, help="Prefix for the output StableHLO file.")
+    parser.add_argument("--print-sample", action="store_true", help="Print sample input and output tensors.")
 
     args = parser.parse_args()
 

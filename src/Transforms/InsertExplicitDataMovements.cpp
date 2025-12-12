@@ -111,8 +111,7 @@ struct InsertExplicitDataMovementsPass
                     auto [operand, canonicalType] = pair;
 
                     // Check access mode from Callee
-                    StringRef access = "write"; // XXX Unmarked arguments are assumed to be outputs added by the
-                                                // buffer-results-to-out-params pass, not necessarily safe to assume
+                    StringRef access = "read_write"; // Default to read_write
 
                     // Attempt to get the attribute
                     if (auto attr = kernel.getArgAttrOfType<StringAttr>(idx, "multivic.access"))
@@ -160,7 +159,7 @@ struct InsertExplicitDataMovementsPass
                         Value spadBuffer = scratchpadBuffers[argIdx];
 
                         // Default to "write" if no attribute is found, ensuring copy-back
-                        StringRef access = "write";
+                        StringRef access = "read_write"; // Default to read_write
 
                         // Check the attribute on the kernel function
                         if (auto attr = kernel.getArgAttrOfType<StringAttr>(argIdx, "multivic.access"))
