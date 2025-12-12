@@ -1,6 +1,7 @@
 #include "multivic/Conversion/Passes.h"
 
 #include "mlir/Conversion/LLVMCommon/ConversionTarget.h"
+#include "mlir/Conversion/LLVMCommon/LoweringOptions.h"
 #include "mlir/Conversion/LLVMCommon/MemRefBuilder.h"
 #include "mlir/Conversion/LLVMCommon/Pattern.h"
 #include "mlir/Dialect/LLVMIR/LLVMDialect.h"
@@ -132,7 +133,11 @@ struct ConvertMultiVicToLLVMPass : public multivic::impl::ConvertMultiVicToLLVMB
         target.addLegalDialect<LLVM::LLVMDialect>();
         target.addIllegalOp<multivic::AllocSPMOp, multivic::DeallocSPMOp>();
 
-        LLVMTypeConverter typeConverter(&getContext());
+        // Configure lowering options, honoring the pass option for index bitwidth
+        LowerToLLVMOptions options(&getContext());
+        if (this->indexBitwidth != 0)
+            options.overrideIndexBitwidth(this->indexBitwidth);
+        LLVMTypeConverter typeConverter(&getContext(), options);
 
         // Populate rewrite patterns
         RewritePatternSet patterns(&getContext());

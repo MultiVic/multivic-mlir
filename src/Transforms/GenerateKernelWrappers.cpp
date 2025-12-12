@@ -49,7 +49,12 @@ struct GenerateKernelWrappersPass : public multivic::impl::GenerateKernelWrapper
         Type ptrType = LLVM::LLVMPointerType::get(context);
         Type i32Type = IntegerType::get(context, 32);
 
-        // Generate wrapper functions for each kernel ID
+        // Determine the bitwidth for address operations based on the option
+        unsigned addressBitwidth = this->indexBitwidth;
+        if (addressBitwidth == 0)
+            addressBitwidth = 64; // Default to 64 if not specified
+        Type addressIntType =
+            IntegerType::get(context, addressBitwidth); // Generate wrapper functions for each kernel ID
         for (auto [kernelId, funcOp] : kernelMap)
         {
             std::string wrapperName = (funcOp.getName() + "_wrapper").str();
@@ -94,11 +99,10 @@ struct GenerateKernelWrappersPass : public multivic::impl::GenerateKernelWrapper
                 if (isa<LLVM::LLVMPointerType>(argTypes[i]))
                 {
                     // Cast to integer
-                    Value intPtrValue =
-                        builder.create<LLVM::PtrToIntOp>(funcOp.getLoc(), IntegerType::get(context, 64), argValue);
+                    Value intPtrValue = builder.create<LLVM::PtrToIntOp>(funcOp.getLoc(), addressIntType, argValue);
                     // Subtract offset
-                    Value offsetValue = builder.create<LLVM::ConstantOp>(funcOp.getLoc(), IntegerType::get(context, 64),
-                                                                         builder.getI64IntegerAttr(offset));
+                    Value offsetValue = builder.create<LLVM::ConstantOp>(
+                        funcOp.getLoc(), addressIntType, builder.getIntegerAttr(addressIntType, offset));
                     Value localIntPtrValue = builder.create<LLVM::SubOp>(funcOp.getLoc(), intPtrValue, offsetValue);
                     // Cast back to pointer
                     argValue = builder.create<LLVM::IntToPtrOp>(funcOp.getLoc(), argTypes[i], localIntPtrValue);
