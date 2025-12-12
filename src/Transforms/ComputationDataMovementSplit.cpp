@@ -45,163 +45,213 @@ struct OutlineWorkerCoreComputationsPass
     using Base = multivic::impl::OutlineWorkerCoreComputationsBase<OutlineWorkerCoreComputationsPass>;
     using Base::Base;
 
+    // Helper to check if an op should be cloned (constant) or passed as arg
+    bool isCloneable(Operation *op)
+    {
+        return op && (isa<arith::ConstantOp>(op) || isa<tensor::EmptyOp>(op) || isa<tensor::SplatOp>(op));
+    }
+
     void runOnOperation() override
     {
         ModuleOp module = getOperation();
         MLIRContext *context = &getContext();
+        SymbolTable symbolTable(module);
+        int kernelCounter = 0;
 
-        constexpr llvm::StringLiteral targetAttrName = multivic::TargetAttr::name;
+        module.walk([&](func::FuncOp hostFunc) {
+            // Skip already outlined kernels
+            if (hostFunc->hasAttr("multivic.worker_kernel"))
+                return;
 
-        // Find all operations marked with the "multivic.target" attribute set to "worker_core"
-        std::vector<Operation *> workerCoreOps;
-        module.walk([&](Operation *op) {
-            auto targetAttr = op->getAttrOfType<multivic::TargetAttr>(targetAttrName);
-            if (targetAttr && targetAttr.getValue() == multivic::Target::WorkerCore)
+            for (Block &block : hostFunc.getBody())
             {
-                workerCoreOps.push_back(op);
+                auto it = block.begin();
+                while (it != block.end())
+                {
+                    auto &op = *it;
+
+                    // Check if this op is the start of a cluster
+                    // Check if operation has an assigned cluster_id
+                    if (!op.hasAttr("multivic.cluster_id"))
+                    {
+                        ++it;
+                        continue;
+                    }
+
+                    int currentClusterId = op.getAttrOfType<IntegerAttr>("multivic.cluster_id").getInt();
+
+                    // Found the start of a cluster, now gather all ops in this cluster
+                    llvm::SetVector<Operation *> clusterOps;
+
+                    while (it != block.end())
+                    {
+                        if (auto attr = it->getAttrOfType<IntegerAttr>("multivic.cluster_id"))
+                        {
+                            if (attr.getInt() == currentClusterId)
+                            {
+                                clusterOps.insert(&(*it));
+                                ++it;
+                                continue;
+                            }
+                        }
+
+                        break; // End of cluster (id changed or no id)
+                    }
+
+                    // it points to the first op after the cluster
+                    // Outline the clusterOps into a new function and then continue the loop
+
+                    outlineCluster(clusterOps, hostFunc, symbolTable, kernelCounter++);
+                }
             }
         });
+    }
 
-        int kernelCounter = 0;
-        // Process the marked operations
-        for (Operation *op : workerCoreOps)
+    void outlineCluster(const llvm::SetVector<Operation *> &clusterOps, func::FuncOp hostFunc, SymbolTable &symbolTable,
+                        int kernelId)
+    {
+        if (clusterOps.empty())
+            return;
+
+        Operation *firstOp = clusterOps.front();
+        Location loc = firstOp->getLoc();
+        OpBuilder hostBuilder(firstOp);
+
+        // --- Analysis Phase ---
+        llvm::SetVector<Value> inputs;
+        llvm::SetVector<Value> outputs;
+        llvm::SetVector<Operation *> constantsToClone;
+
+        for (Operation *op : clusterOps)
         {
-            OpBuilder hostBuilder(op);
-
-            linalg::LinalgOp linalgOp = op->getParentOfType<linalg::LinalgOp>();
-
-            // Save location and parent function of the original operation
-            Location loc = op->getLoc();
-            func::FuncOp parentFunc = op->getParentOfType<func::FuncOp>();
-
-            if (!parentFunc)
-            {
-                op->emitError("Operation is not inside a function, can not be outlined.");
-                continue;
-            }
-
-            // Identify all dependencies (operands + implicit captures)
-            llvm::SetVector<Value> dependencies;
-
-            // Exlicit operands
-            for (Value v : op->getOperands())
-            {
-                dependencies.insert(v);
-            }
-
-            // Implicit captures (values used inside the region, but defined outside)
+            // Identify inputs
             op->walk([&](Operation *nestedOp) {
                 for (Value v : nestedOp->getOperands())
                 {
                     Operation *defOp = v.getDefiningOp();
-                    bool isDefinedOutside = false;
+
                     if (defOp)
                     {
-                        // If defined by an op, check if that op is an ancestor of the outlining op
-                        // If NOT ancestor, it's outside.
-                        if (!op->isAncestor(defOp))
-                        {
-                            isDefinedOutside = true;
-                        }
+                        if (clusterOps.count(defOp))
+                            continue; // Defined inside cluster
+
+                        // Is defined inside the region of the current op
+                        // (e.g. result of an op inside a linalg.generic block)
+                        // Note: 'op' is the top-level root of this walk.
+                        else if (op->isAncestor(defOp))
+                            continue; // Defined inside cluster region
                     }
                     else
                     {
-                        // It's a block argument. Check if it belongs to a block outside.
-                        // (e.g. function argument of the parent func)
-                        Region *region = v.getParentRegion();
-                        if (region && !op->getParentRegion()->isAncestor(region))
+                        // Check if the block belongs to a region rooted inside 'clusterOp'
+                        Operation *parentOp = v.getParentRegion()->getParentOp();
+                        if (op == parentOp || op->isAncestor(parentOp))
                         {
-                            isDefinedOutside = true;
-                        }
-                        else if (isa<BlockArgument>(v) && v.getParentBlock()->getParentOp() == parentFunc)
-                        {
-                            // Specifically check parent function args
-                            isDefinedOutside = true;
+                            continue; // Defined inside cluster region
                         }
                     }
-                    if (isDefinedOutside)
+
+                    // If not internal, it is a dependency we must capture
+                    if (isCloneable(defOp))
                     {
-                        dependencies.insert(v);
+                        constantsToClone.insert(defOp);
+                    }
+                    else
+                    {
+                        inputs.insert(v);
                     }
                 }
             });
 
-            // Classify dependencies
-            SmallVector<Value> dynamicOperands; // Passed as function arguments
-            SmallVector<Type> kernelArgTypes;
-
-            for (Value dep : dependencies)
+            // Identify Outputs
+            for (Value result : op->getResults())
             {
-                Operation *defOp = dep.getDefiningOp();
-
-                // Only use non-trivial dependencies as function arguments
-                // TODO Same check is used below when mapping to kernel args, refactor
-                bool isCloneable = false;
-                if (defOp)
+                for (Operation *user : result.getUsers())
                 {
-                    // Dependency is considered trivial, when constant, empty tensor, or splat tensor
-                    isCloneable =
-                        isa<arith::ConstantOp>(defOp) || isa<tensor::EmptyOp>(defOp) || isa<tensor::SplatOp>(defOp);
-                }
-
-                if (!isCloneable)
-                {
-                    dynamicOperands.push_back(dep);
-                    kernelArgTypes.push_back(dep.getType());
+                    // If a user is NOT in the cluster, this result is a Live-Out
+                    if (!clusterOps.count(user))
+                    {
+                        outputs.insert(result);
+                        break; // One external user is enough
+                    }
                 }
             }
+        }
 
-            // Create a new function to contain the outlined operation
-            auto kernelFuncType = FunctionType::get(context, kernelArgTypes, op->getResultTypes());
-            std::string kernelFuncName =
-                (parentFunc.getName() + "_worker_kernel_" + std::to_string(kernelCounter++)).str();
+        // --- Creation Phase ---
 
-            OpBuilder moduleBuilder(parentFunc);
-            auto kernelFunc = moduleBuilder.create<func::FuncOp>(loc, kernelFuncName, kernelFuncType);
+        // Prepare Types
+        SmallVector<Type> inputTypes;
+        for (Value v : inputs)
+        {
+            inputTypes.push_back(v.getType());
+        }
 
-            // Add attribute to the kernel function, to find it with later passes
-            kernelFunc->setAttr("multivic.worker_kernel", hostBuilder.getUnitAttr());
-            kernelFunc->setAttr("llvm.bareptr", hostBuilder.getUnitAttr());
+        SmallVector<Type> outputTypes;
+        for (Value v : outputs)
+        {
+            outputTypes.push_back(v.getType());
+        }
 
-            // In the host function, replace the original operation with a call to the new kernel function
-            auto callOp = hostBuilder.create<func::CallOp>(loc, kernelFunc, dynamicOperands);
-            op->replaceAllUsesWith(callOp);
+        // Create function
+        std::string name = (hostFunc.getName() + "_worker_kernel_" + std::to_string(kernelId)).str();
+        auto funcType = hostBuilder.getFunctionType(inputTypes, outputTypes);
 
-            // Move the operation into the new function
-            Block *entryBlock = kernelFunc.addEntryBlock();
-            OpBuilder kernelBuilder = OpBuilder::atBlockEnd(entryBlock);
+        OpBuilder moduleBuilder(hostFunc);
+        auto kernelFunc = moduleBuilder.create<func::FuncOp>(loc, name, funcType);
+        kernelFunc->setAttr("multivic.worker_kernel", hostBuilder.getUnitAttr());
+        kernelFunc->setAttr("llvm.bareptr", hostBuilder.getUnitAttr());
+        kernelFunc.setPrivate();
+        symbolTable.insert(kernelFunc);
 
-            // Map dependencies from original values to kernel function arguments or copy constants
-            IRMapping mapper;
-            int blockArgIndex = 0;
+        // Implementation phase
+        Block *entryBlock = kernelFunc.addEntryBlock();
+        OpBuilder kernelBuilder = OpBuilder::atBlockEnd(entryBlock);
+        IRMapping mapper;
 
-            for (Value dep : dependencies)
-            {
-                Operation *defOp = dep.getDefiningOp();
-                // Repeat check
-                bool isCloneable = false;
-                if (defOp)
-                {
-                    isCloneable =
-                        isa<arith::ConstantOp>(defOp) || isa<tensor::EmptyOp>(defOp) || isa<tensor::SplatOp>(defOp);
-                }
+        // Map inputs to block args
+        int argIdx = 0;
+        for (Value v : inputs)
+        {
+            mapper.map(v, entryBlock->getArgument(argIdx++));
+        }
 
-                if (isCloneable)
-                {
-                    // Clone the constant into the kernel
-                    Operation *clonedConst = kernelBuilder.clone(*defOp);
-                    mapper.map(dep, clonedConst->getResult(0));
-                }
-                else
-                {
-                    // Map to block argument
-                    mapper.map(dep, entryBlock->getArgument(blockArgIndex++));
-                }
-            }
+        // Clone constants
+        for (Operation *cOp : constantsToClone)
+        {
+            Operation *cloned = kernelBuilder.clone(*cOp);
+            mapper.map(cOp->getResult(0), cloned->getResult(0));
+        }
 
-            // Clone and erase the original operation
-            Operation *newOp = kernelBuilder.clone(*op, mapper);
-            kernelBuilder.create<func::ReturnOp>(loc, newOp->getResults());
+        // Clone cluster operations
+        for (Operation *op : clusterOps)
+        {
+            kernelBuilder.clone(*op, mapper);
+        }
+
+        // Create return
+        SmallVector<Value> returns;
+        for (Value out : outputs)
+        {
+            returns.push_back(mapper.lookup(out));
+        }
+        kernelBuilder.create<func::ReturnOp>(loc, returns);
+
+        // --- Call generation phase ---
+        auto callOp = hostBuilder.create<func::CallOp>(loc, kernelFunc, inputs.getArrayRef());
+
+        // Replace uses
+        auto outputIt = outputs.begin();
+        for (Value newResult : callOp.getResults())
+        {
+            Value oldResult = *outputIt++;
+            oldResult.replaceAllUsesWith(newResult);
+        }
+
+        // Erase original ops (in reverse order to avoid use-def issues)
+        auto reversedOps = llvm::reverse(clusterOps);
+        for (Operation *op : reversedOps)
+        {
             op->erase();
         }
     }
