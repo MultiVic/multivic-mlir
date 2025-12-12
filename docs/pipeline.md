@@ -10,7 +10,9 @@ Input: StableHLO model, Output: Management and Worker Modules as linalg on memre
 - [**mark-worker-core-computations**](passes/mark-worker-core-computations.md): Identify and mark computations intended for execution on worker cores.
 - [**outline-worker-core-computations**](passes/outline-worker-core-computations.md): Extract marked computations into separate functions.
 - [**one-shot-bufferize**](https://mlir.llvm.org/docs/Passes/#-one-shot-bufferize): Convert tensor operations to memory reference operations. Also bufferize function arguments.
+- [**drop-equivalent-buffer-results**](https://mlir.llvm.org/docs/Passes/#-drop-equivalent-buffer-results): Identifies if functions operate in-place on an argument and return the same buffer as a result. In this case the result is dropped and the argument is used as output parameter.
 - [**buffer-results-to-out-params**](https://mlir.llvm.org/docs/Passes/#-drop-equivalent-buffer-results): Transform functions to use output parameters instead of returning results.
+- [**infer-kernel-access-attributes**](passes/infer-kernel-access-attributes.md): Analyze kernel functions and annotate their arguments with access attributes (read, write, read_write), based on their usage within the kernel.
 - [**insert-explicit-data-movements**](passes/insert-explicit-data-movements.md): Insert allocation, copy and deallocation operations for data movement between management and worker cores, for all kernel function arguments.
 - [**remove-redundant-copies**](passes/remove-redundant-copies.md): Remove memref.copy operations which copy to a temp buffer which is never used. A -> temp -> B becomes A -> B. If the temp buffer is only casted the temp is still considered redundant.
 - [**assign-kernel-ids**](passes/assign-kernel-ids.md): Assign unique identifiers to each kernel function. Annotate the function and all its call sites with `multivic.kernel_id` attribute.
