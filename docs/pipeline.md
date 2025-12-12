@@ -8,6 +8,7 @@ Input: StableHLO model, Output: Management and Worker Modules as linalg on memre
 - [**cse**](https://mlir.llvm.org/docs/Passes/#-cse): Common Subexpression Elimination to remove redundant computations.
 - [**stablehlo-legalize-to-linalg**](https://openxla.org/stablehlo/generated/stablehlo_linalg_passes): Lower StableHLO operations to Linalg dialect.
 - [**mark-worker-core-computations**](passes/mark-worker-core-computations.md): Identify and mark computations intended for execution on worker cores.
+- [**cluster-worker-ops**](passes/cluster-worker-ops.md): Cluster operations intended for execution on worker cores and assign cluster_ids.
 - [**outline-worker-core-computations**](passes/outline-worker-core-computations.md): Extract marked computations into separate functions.
 - [**one-shot-bufferize**](https://mlir.llvm.org/docs/Passes/#-one-shot-bufferize): Convert tensor operations to memory reference operations. Also bufferize function arguments.
 - [**drop-equivalent-buffer-results**](https://mlir.llvm.org/docs/Passes/#-drop-equivalent-buffer-results): Identifies if functions operate in-place on an argument and return the same buffer as a result. In this case the result is dropped and the argument is used as output parameter.
@@ -40,6 +41,8 @@ Final Cleanup Passes:
 
 ## Worker Core Pipeline
 Input: Worker Module as linalg on memref, Output: Worker Module in llvm dialect
+- [**buffer-hoisitng**](https://mlir.llvm.org/docs/Passes/#-buffer-hoisting): Hoist buffer allocations to the entry block of functions to ensure proper allocation scope.
+- [**promote-buffers-to-stack**](https://mlir.llvm.org/docs/Passes/#-promote-buffers-to-stack): Promote buffer allocations to stack allocations in kernel functions, for temporary buffers with a static size. Other buffers must be allocated by the management core. *Be careful with stack overflow on the worker core.* 
 - [**convert-linalg-to-affine-loops**](https://mlir.llvm.org/docs/Passes/#-convert-linalg-to-affine-loops): Lower Linalg operations to Affine dialect using loops.
 - [**expand-strided-metadata**](https://mlir.llvm.org/docs/Passes/#-expand-strided-metadata): Expand strided metadata for memref types to ensure proper memory layout.
 - [**lower-affine**](https://mlir.llvm.org/docs/Passes/#-lower-affine): Lower Affine dialect operations to arith and scf dialects.

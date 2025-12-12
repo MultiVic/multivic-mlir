@@ -1,5 +1,5 @@
 # OutlineWorkerCoreComputations Pass
-Extract all operations marked with the `multivic.target = #multivic.target<worker_core>` attribute into separate functions. The newly created functions represent the computations that will be executed on the worker cores. The original operations are replaced with calls to the newly created functions.
+Extract all clusters of operations marked with the `multivic.cluster_id` attribute into separate functions. The newly created functions represent the computations that will be executed on the worker cores. The original operations are replaced with calls to the newly created functions.
 
 Constants and trivial dependencies, like empty tensors are cloned into the new functions. Other dependencies are added as additional arguments and passed to the newly created functions.
 
