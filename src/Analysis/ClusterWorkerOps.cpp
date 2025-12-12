@@ -1,6 +1,8 @@
 #include "multivic/Analysis/Passes.h"
 
+#include "mlir/Dialect/Arith/IR/Arith.h"
 #include "mlir/Dialect/Func/IR/FuncOps.h"
+#include "mlir/Dialect/Tensor/IR/Tensor.h"
 #include "multivic/Dialect/MultiVicDialect.h"
 
 namespace mlir::multivic
@@ -17,6 +19,12 @@ struct ClusterWorkerOpsPass : public multivic::impl::ClusterWorkerOpsPassBase<Cl
 {
     using Base = multivic::impl::ClusterWorkerOpsPassBase<ClusterWorkerOpsPass>;
     using Base::Base;
+
+    // Ops that can exist between kernel ops without breaking fusion
+    bool isIgnorable(Operation *op)
+    {
+        return isa<arith::ConstantOp>(op) || isa<tensor::EmptyOp>(op) || isa<tensor::SplatOp>(op);
+    }
 
     void runOnOperation() override
     {
@@ -45,6 +53,13 @@ struct ClusterWorkerOpsPass : public multivic::impl::ClusterWorkerOpsPassBase<Cl
                         // Mark operation with current cluster ID
                         op.setAttr("multivic.cluster_id",
                                    IntegerAttr::get(IntegerType::get(op.getContext(), 32), currentClusterId));
+                    }
+                    else if (insideCluster && isIgnorable(&op))
+                    {
+                        // Glue Operation
+                        // Do NOT tag it.
+                        // Do NOT set insideCluster = false.
+                        // We just step over it.
                     }
                     else
                     {

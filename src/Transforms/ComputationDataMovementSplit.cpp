@@ -95,6 +95,16 @@ struct OutlineWorkerCoreComputationsPass
                             }
                         }
 
+                        // Check if it is a "Glue" op that we should skip over.
+                        if (isCloneable(&(*it)))
+                        {
+                            // It's a constant/empty op sitting between kernel ops.
+                            // We leave it in the host block (don't add to clusterOps).
+                            // But we continue the loop to find the rest of the cluster.
+                            ++it;
+                            continue;
+                        }
+
                         break; // End of cluster (id changed or no id)
                     }
 

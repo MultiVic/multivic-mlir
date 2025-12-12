@@ -42,6 +42,7 @@ void MLIRPipelines::applyMLIRPipelineWithSplit(mlir::OwningOpRef<mlir::ModuleOp>
         "func.func(mark-worker-core-computations),"
         "cluster-worker-ops,"
         "outline-worker-core-computations,"
+        "canonicalize,"
         "one-shot-bufferize{bufferize-function-boundaries},"
         "drop-equivalent-buffer-results,"
         "buffer-results-to-out-params{hoist-static-allocs=true}," // Important to run this before the
