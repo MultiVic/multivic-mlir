@@ -6,9 +6,10 @@
 namespace mlir::multivic
 {
 #define GEN_PASS_DECL
-#include "multivic/Transforms/Passes.h.inc"
+#include "multivic/Analysis/Passes.h.inc"
 
 std::unique_ptr<Pass> createInferKernelAccessAttributesPass();
+std::unique_ptr<Pass> createClusterWorkerOpsPass();
 
 void registerMultivicAnalysisPasses();
 

@@ -40,6 +40,7 @@ void MLIRPipelines::applyMLIRPipelineWithSplit(mlir::OwningOpRef<mlir::ModuleOp>
         "func.func(stablehlo-legalize-to-linalg),"
         "func.func(linalg-fuse-elementwise-ops),"
         "func.func(mark-worker-core-computations),"
+        "cluster-worker-ops,"
         "outline-worker-core-computations,"
         "one-shot-bufferize{bufferize-function-boundaries},"
         "drop-equivalent-buffer-results,"
