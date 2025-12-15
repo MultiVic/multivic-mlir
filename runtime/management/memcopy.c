@@ -50,9 +50,9 @@ void *memset(void *dst, int c, size_t n)
 }
 
 // -- Memref Copy Implementation --
-void memrefCopy(int64_t elemSize, UnrankedMemRefType *src, UnrankedMemRefType *dst)
+void memrefCopy(int32_t elemSize, UnrankedMemRefType *src, UnrankedMemRefType *dst)
 {
-    int64_t rank = src->rank;
+    int32_t rank = src->rank;
     if (rank != dst->rank || rank < 0 || rank > MAX_RANK)
     {
         // Rank mismatch or unsupported rank
@@ -65,20 +65,20 @@ void memrefCopy(int64_t elemSize, UnrankedMemRefType *src, UnrankedMemRefType *d
     int offset_cursor = sizeof(void *); // Skip allocatedPtr
     char *srcBasePtr = *(char **)(srcDescBytes + offset_cursor);
     offset_cursor += sizeof(void *);
-    int64_t srcOffset = *(int64_t *)(srcDescBytes + offset_cursor);
-    offset_cursor += sizeof(int64_t);
-    int64_t *srcSizes = (int64_t *)(srcDescBytes + offset_cursor);
-    int64_t *srcStrides = srcSizes + rank;
+    int32_t srcOffset = *(int32_t *)(srcDescBytes + offset_cursor);
+    offset_cursor += sizeof(int32_t);
+    int32_t *srcSizes = (int32_t *)(srcDescBytes + offset_cursor);
+    int32_t *srcStrides = srcSizes + rank;
 
     // Unpack the destination descriptor
     uint8_t *dstDescBytes = (uint8_t *)dst->descriptor;
     offset_cursor = sizeof(void *); // Skip allocatedPtr
     char *dstBasePtr = *(char **)(dstDescBytes + offset_cursor);
     offset_cursor += sizeof(void *);
-    int64_t dstOffset = *(int64_t *)(dstDescBytes + offset_cursor);
-    offset_cursor += sizeof(int64_t);
-    int64_t *dstSizes = (int64_t *)(dstDescBytes + offset_cursor);
-    int64_t *dstStrides = dstSizes + rank;
+    int32_t dstOffset = *(int32_t *)(dstDescBytes + offset_cursor);
+    offset_cursor += sizeof(int32_t);
+    int32_t *dstSizes = (int32_t *)(dstDescBytes + offset_cursor);
+    int32_t *dstStrides = dstSizes + rank;
 
     // Handle empty shapes -> nothing to copy.
     for (int rankp = 0; rankp < rank; ++rankp)
@@ -100,8 +100,8 @@ void memrefCopy(int64_t elemSize, UnrankedMemRefType *src, UnrankedMemRefType *d
     // If the innermost dimension has stride 1 in both src and dst,
     // we can memcpy that entire row. Otherwise, we copy element by element.
     bool inner_contiguous = (srcStrides[rank - 1] == 1) && (dstStrides[rank - 1] == 1);
-    int64_t copy_chunk_size_bytes;
-    int64_t inner_dim_count;
+    int32_t copy_chunk_size_bytes;
+    int32_t inner_dim_count;
 
     if (inner_contiguous)
     {
@@ -116,7 +116,7 @@ void memrefCopy(int64_t elemSize, UnrankedMemRefType *src, UnrankedMemRefType *d
         inner_dim_count = srcSizes[rank - 1];
     }
 
-    int64_t counters[MAX_RANK];
+    int32_t counters[MAX_RANK];
     for (int i = 0; i < rank; ++i)
         counters[i] = 0;
 
@@ -132,9 +132,9 @@ void memrefCopy(int64_t elemSize, UnrankedMemRefType *src, UnrankedMemRefType *d
             // Inner loop for non-contiguous inner dimension
             char *s = srcPtr;
             char *d = dstPtr;
-            int64_t s_stride = srcStrides[rank - 1] * elemSize;
-            int64_t d_stride = dstStrides[rank - 1] * elemSize;
-            for (int64_t i = 0; i < inner_dim_count; ++i)
+            int32_t s_stride = srcStrides[rank - 1] * elemSize;
+            int32_t d_stride = dstStrides[rank - 1] * elemSize;
+            for (int32_t i = 0; i < inner_dim_count; ++i)
             {
                 memcpy(d, s, elemSize);
                 s += s_stride;

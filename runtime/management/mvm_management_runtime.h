@@ -7,9 +7,9 @@ typedef struct
 {
     void *allocatedPtr;
     void *alignedPtr;
-    int64_t offset;
-    int64_t sizes[4];
-    int64_t strides[4];
+    int32_t offset;
+    int32_t sizes[4];
+    int32_t strides[4];
 } MemRefDescriptor;
 
 void allocate_buffer(float **buffer, size_t *shape, size_t num_dims);
