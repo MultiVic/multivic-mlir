@@ -1,0 +1,15 @@
+worker_cores:
+  number-of-cores: 1
+  i-spm:
+    start-address: 0x20000000
+    total-size: 65536   # 64 KiB
+  d-spm:
+    start-address: 0x20010000
+    stack-size: 16384 # 16 KiB
+    total-size: 65536 # 64 KiB
+  vreg-length: 512
+management_core:
+  main-memory:
+    start-address: 0x80000000
+    stack-size: 16384 # 16 KiB
+    total-size: 4294967296 # 4 GiB

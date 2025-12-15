@@ -1,5 +1,7 @@
 cmake_minimum_required(VERSION 3.29)
 
+include(FetchContent)
+
 set(CMAKE_C_COMPILER clang)
 set(CMAKE_CXX_COMPILER clang++)
 set(CMAKE_LINKER_TYPE LLD)
@@ -35,6 +37,14 @@ message(STATUS "Configuring third_party/stablehlo")
 list(APPEND CMAKE_MESSAGE_INDENT "  ")
 mvm_llvm_add_external_project(stablehlo ${CMAKE_CURRENT_SOURCE_DIR}/third_party/stablehlo)
 list(POP_BACK CMAKE_MESSAGE_INDENT)
+
+# YAML C++ library
+FetchContent_Declare(
+  yaml-cpp
+  GIT_REPOSITORY https://github.com/jbeder/yaml-cpp.git
+  GIT_TAG bbf8bdb087bb3f3621ca0a5ace06047805f4e9f3
+)
+FetchContent_MakeAvailable(yaml-cpp)
 
 # Create the executable
 file(GLOB SRC_FILES_ANALYSIS "src/Analysis/*.cpp")
@@ -116,6 +126,8 @@ target_link_libraries(mvm_compile PRIVATE
   LLVMCodeGen
   LLVMX86CodeGen
   LLVMMC
+
+  yaml-cpp::yaml-cpp
 )
 
 target_include_directories(mvm_compile PRIVATE 

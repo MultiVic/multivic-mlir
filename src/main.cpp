@@ -11,6 +11,7 @@
 #include "mlir/Parser/Parser.h"
 #include "stablehlo/conversions/linalg/transforms/Passes.h"
 #include "stablehlo/dialect/Register.h"
+#include "yaml-cpp/yaml.h"
 #include "llvm/Support/CommandLine.h"
 
 static llvm::cl::opt<std::string> inputFilename(llvm::cl::Positional, llvm::cl::desc("<input mlir file>"),
@@ -26,6 +27,9 @@ static llvm::cl::opt<std::string> intermediateIRDir(
 
 static llvm::cl::opt<std::string> outputDir("o", llvm::cl::desc("Output directory for the generated object file(s)"),
                                             llvm::cl::Required);
+
+static llvm::cl::opt<std::string> multivicTargetConfig(
+    "multivic-target-config", llvm::cl::desc("Path to the MultiVic target configuration YAML file"));
 
 static llvm::cl::opt<multivic::TargetArchEnum> targetArch(
     "target", llvm::cl::desc("Specify the target architecture"),
@@ -83,6 +87,16 @@ int main(int argc, char **argv)
 
     if (targetArch == multivic::TargetArchEnum::MULTIVIC)
     {
+        if (multivicTargetConfig.getValue() == "")
+        {
+            llvm::errs() << "MultiVic target config file must be specified when targeting MultiVic architecture\n";
+            return 1;
+        }
+
+        YAML::Node hwConfig = YAML::LoadFile(multivicTargetConfig.getValue());
+        llvm::outs() << "Compiling for MultiVic architecture with "
+                     << hwConfig["worker_cores"]["number-of-cores"].as<int>() << " worker cores\n";
+
         mlir::OwningOpRef<mlir::ModuleOp> workerCoresModule;
         mlir::OwningOpRef<mlir::ModuleOp> managementCoreModule;
 
