@@ -96,6 +96,8 @@ int main(int argc, char **argv)
         multivic::HardwareConfig hwConfig = multivic::HardwareConfig::fromYAMLFile(multivicTargetConfig.getValue());
         llvm::outs() << "Compiling for MultiVic architecture with " << hwConfig.workerCoreCount << " worker cores\n";
 
+        mlirPipelines.setHwConfig(hwConfig);
+
         mlir::OwningOpRef<mlir::ModuleOp> workerCoresModule;
         mlir::OwningOpRef<mlir::ModuleOp> managementCoreModule;
 

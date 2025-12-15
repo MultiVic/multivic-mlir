@@ -1,5 +1,6 @@
 #pragma once
 #include "mlir/IR/BuiltinOps.h"
+#include "multivic/HardwareConfig.h"
 
 class MLIRPipelines
 {
@@ -10,12 +11,16 @@ class MLIRPipelines
                                     mlir::OwningOpRef<mlir::ModuleOp> &managementCoreModule);
     void applyMLIRPipelineWorkerCores(mlir::OwningOpRef<mlir::ModuleOp> &module);
     void applyMLIRPipelineManagementCore(mlir::OwningOpRef<mlir::ModuleOp> &module);
+
     void applyMLIRPipelineSingleCore(mlir::OwningOpRef<mlir::ModuleOp> &module);
+
+    void setHwConfig(const multivic::HardwareConfig &config);
 
   private:
     mlir::MLIRContext *mlirContextPtr;
     bool enableIntermediateIRFileOutput = false;
     std::string intermediateIRDir;
+    multivic::HardwareConfig hwConfig;
 
     void writeMLIRModuleToFile(const mlir::ModuleOp &module, const std::string &subDir, const std::string &filename);
 };

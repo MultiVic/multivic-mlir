@@ -109,6 +109,9 @@ void MLIRPipelines::applyMLIRPipelineWorkerCores(mlir::OwningOpRef<mlir::ModuleO
             nullptr, [](mlir::Pass *pass, mlir::Operation *op) { return true; }, true, true, false, irSubdir);
     }
 
+    int64_t workerAddressOffset = hwConfig.workerISpmStartAddress - 0x80000000;
+    llvm::outs() << "Address Offset: " << workerAddressOffset << "\n";
+
     // Define pipeline passes with strings (mlir-opt Syntax)
     std::string pipeline =
         "func.func(buffer-hoisting),"
@@ -122,10 +125,14 @@ void MLIRPipelines::applyMLIRPipelineWorkerCores(mlir::OwningOpRef<mlir::ModuleO
         "convert-math-to-llvm,"
         "convert-cf-to-llvm{index-bitwidth=32},"
         "finalize-memref-to-llvm{index-bitwidth=32},"
-        "convert-func-to-llvm{index-bitwidth=32},"
-        "generate-kernel-wrappers{index-bitwidth=32},"
-        "canonicalize,"
-        "reconcile-unrealized-casts";
+        "convert-func-to-llvm{index-bitwidth=32},";
+
+    pipeline +=
+        "generate-kernel-wrappers{index-bitwidth=32 worker-address-offset=" + std::to_string(workerAddressOffset) +
+        "},";
+
+    pipeline += "canonicalize,"
+                "reconcile-unrealized-casts";
 
     // Parse pipeline
     if (mlir::failed(mlir::parsePassPipeline(pipeline, pm)))
@@ -251,4 +258,9 @@ void MLIRPipelines::applyMLIRPipelineSingleCore(mlir::OwningOpRef<mlir::ModuleOp
     }
 
     llvm::outs() << "Successfully applied MLIR Passes for Single Core Target.\n";
+}
+
+void MLIRPipelines::setHwConfig(const multivic::HardwareConfig &config)
+{
+    hwConfig = config;
 }
