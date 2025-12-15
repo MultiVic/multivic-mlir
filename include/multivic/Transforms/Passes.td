@@ -69,6 +69,10 @@ def GenerateKernelWrappers : Pass<"generate-kernel-wrappers", "::mlir::ModuleOp"
 
   let constructor = "::mlir::multivic::createGenerateKernelWrappersPass()";
   let dependentDialects = ["::mlir::LLVM::LLVMDialect"];
+  
+  let options = [
+    Option<"indexBitwidth", "index-bitwidth", "unsigned", "64", "Bitwidth for lowering index type (pointer arithmetic)">
+  ];
 }
 
 def LowerWorkerCallsToLaunchCommands : Pass<"lower-worker-calls-to-launch-commands", "::mlir::ModuleOp"> {

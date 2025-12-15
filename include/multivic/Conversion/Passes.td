@@ -16,6 +16,11 @@ def ConvertMultiVicToLLVM : Pass<"convert-multivic-to-llvm", "ModuleOp"> {
   
   // Declares that we depend on the LLVM dialect
   let dependentDialects = ["mlir::LLVM::LLVMDialect", "mlir::memref::MemRefDialect", "mlir::multivic::MultiVicDialect"];
+
+  let options = [
+    Option<"indexBitwidth", "index-bitwidth", "unsigned", "64",
+           "Bitwidth for lowering index type to integer in LLVM">
+  ];
 }
 
 #endif // MULTIVIC_CONVERSION_PASSES_TD_
