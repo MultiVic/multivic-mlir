@@ -1,6 +1,7 @@
 #include "multivic/Analysis/Passes.h"
 #include "multivic/Conversion/Passes.h"
 #include "multivic/Dialect/MultiVicDialect.h"
+#include "multivic/HardwareConfig.h"
 #include "multivic/MLIRPipelines.h"
 #include "multivic/Transforms/Passes.h"
 #include "multivic/Utils.h"
@@ -11,7 +12,6 @@
 #include "mlir/Parser/Parser.h"
 #include "stablehlo/conversions/linalg/transforms/Passes.h"
 #include "stablehlo/dialect/Register.h"
-#include "yaml-cpp/yaml.h"
 #include "llvm/Support/CommandLine.h"
 
 static llvm::cl::opt<std::string> inputFilename(llvm::cl::Positional, llvm::cl::desc("<input mlir file>"),
@@ -93,9 +93,8 @@ int main(int argc, char **argv)
             return 1;
         }
 
-        YAML::Node hwConfig = YAML::LoadFile(multivicTargetConfig.getValue());
-        llvm::outs() << "Compiling for MultiVic architecture with "
-                     << hwConfig["worker_cores"]["number-of-cores"].as<int>() << " worker cores\n";
+        multivic::HardwareConfig hwConfig = multivic::HardwareConfig::fromYAMLFile(multivicTargetConfig.getValue());
+        llvm::outs() << "Compiling for MultiVic architecture with " << hwConfig.workerCoreCount << " worker cores\n";
 
         mlir::OwningOpRef<mlir::ModuleOp> workerCoresModule;
         mlir::OwningOpRef<mlir::ModuleOp> managementCoreModule;

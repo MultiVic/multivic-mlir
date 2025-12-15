@@ -38,14 +38,6 @@ list(APPEND CMAKE_MESSAGE_INDENT "  ")
 mvm_llvm_add_external_project(stablehlo ${CMAKE_CURRENT_SOURCE_DIR}/third_party/stablehlo)
 list(POP_BACK CMAKE_MESSAGE_INDENT)
 
-# YAML C++ library
-FetchContent_Declare(
-  yaml-cpp
-  GIT_REPOSITORY https://github.com/jbeder/yaml-cpp.git
-  GIT_TAG bbf8bdb087bb3f3621ca0a5ace06047805f4e9f3
-)
-FetchContent_MakeAvailable(yaml-cpp)
-
 # Create the executable
 file(GLOB SRC_FILES_ANALYSIS "src/Analysis/*.cpp")
 file(GLOB SRC_FILES_CONVERSION "src/Conversion/*.cpp")
@@ -56,6 +48,7 @@ add_executable(mvm_compile
   src/main.cpp
   src/Utils.cpp
   src/MLIRPipelines.cpp
+  src/HardwareConfig.cpp
   ${SRC_FILES_ANALYSIS}
   ${SRC_FILES_CONVERSION}
   ${SRC_FILES_TRANSFORMS}
@@ -127,7 +120,6 @@ target_link_libraries(mvm_compile PRIVATE
   LLVMX86CodeGen
   LLVMMC
 
-  yaml-cpp::yaml-cpp
 )
 
 target_include_directories(mvm_compile PRIVATE 

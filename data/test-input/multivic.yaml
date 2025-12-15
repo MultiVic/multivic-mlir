@@ -1,5 +1,5 @@
 worker_cores:
-  number-of-cores: 1
+  count: 1
   i-spm:
     start-address: 0x20000000
     total-size: 65536   # 64 KiB
