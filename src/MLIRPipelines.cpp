@@ -109,7 +109,7 @@ void MLIRPipelines::applyMLIRPipelineWorkerCores(mlir::OwningOpRef<mlir::ModuleO
             nullptr, [](mlir::Pass *pass, mlir::Operation *op) { return true; }, true, true, false, irSubdir);
     }
 
-    int64_t workerAddressOffset = hwConfig.workerISpmStartAddress - 0x80000000;
+    int64_t workerAddressOffset = hwConfig.workerDSpmGlobalAddress - hwConfig.workerDSpmLocalAddress;
     llvm::outs() << "Address Offset: " << workerAddressOffset << "\n";
 
     // Define pipeline passes with strings (mlir-opt Syntax)

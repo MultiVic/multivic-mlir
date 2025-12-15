@@ -10,22 +10,24 @@ struct HardwareConfig
 {
     // Worker cores configuration
     uint32_t workerCoreCount;
-    uint64_t workerISpmStartAddress;
-    uint64_t workerISpmTotalSize;
-    uint64_t workerDSpmStartAddress;
-    uint64_t workerDSpmStackSize;
-    uint64_t workerDSpmTotalSize;
+    uint64_t workerISpmLocalAddress;
+    uint64_t workerISpmGlobalAddress;
+    uint64_t workerISpmSize;
+    uint64_t workerDSpmLocalAddress;
+    uint64_t workerDSpmGlobalAddress;
+    uint64_t workerDSpmSize;
+    uint64_t workerStackSize;
     uint32_t workerVregLength;
 
     // Management core configuration
-    uint64_t managementMainMemoryStartAddress;
-    uint64_t managementMainMemoryStackSize;
-    uint64_t managementMainMemoryTotalSize;
+    uint64_t managementMainMemoryAddress;
+    uint64_t managementMainMemorySize;
+    uint64_t managementStackSize;
 
     HardwareConfig()
-        : workerCoreCount(0), workerISpmStartAddress(0), workerISpmTotalSize(0), workerDSpmStartAddress(0),
-          workerDSpmStackSize(0), workerDSpmTotalSize(0), workerVregLength(0), managementMainMemoryStartAddress(0),
-          managementMainMemoryStackSize(0), managementMainMemoryTotalSize(0)
+        : workerCoreCount(0), workerISpmLocalAddress(0), workerISpmGlobalAddress(0), workerISpmSize(0),
+          workerDSpmLocalAddress(0), workerDSpmGlobalAddress(0), workerDSpmSize(0), workerStackSize(0),
+          workerVregLength(0), managementMainMemoryAddress(0), managementMainMemorySize(0), managementStackSize(0)
     {
     }
 
@@ -42,12 +44,21 @@ namespace yaml
 {
 
 // Helper structs for parsing nested YAML structure
-struct MemoryRegion
+struct SpmConfig
 {
-    uint64_t startAddress;
-    uint64_t totalSize;
-    uint64_t stackSize;
-    MemoryRegion() : startAddress(0), totalSize(0), stackSize(0)
+    uint64_t localAddress;
+    uint64_t globalAddress;
+    uint64_t size;
+    SpmConfig() : localAddress(0), globalAddress(0), size(0)
+    {
+    }
+};
+
+struct MainMemoryConfig
+{
+    uint64_t address;
+    uint64_t size;
+    MainMemoryConfig() : address(0), size(0)
     {
     }
 };
@@ -55,26 +66,40 @@ struct MemoryRegion
 struct WorkerCoreConfig
 {
     uint32_t count;
-    MemoryRegion iSpm;
-    MemoryRegion dSpm;
+    SpmConfig iSpm;
+    SpmConfig dSpm;
+    uint64_t stackSize;
     uint32_t vregLength;
-    WorkerCoreConfig() : count(0), vregLength(0)
+    WorkerCoreConfig() : count(0), stackSize(0), vregLength(0)
     {
     }
 };
 
 struct ManagementCoreConfig
 {
-    MemoryRegion mainMemory;
+    MainMemoryConfig mainMemory;
+    uint64_t stackSize;
+    ManagementCoreConfig() : stackSize(0)
+    {
+    }
 };
 
-template <> struct MappingTraits<MemoryRegion>
+template <> struct MappingTraits<SpmConfig>
 {
-    static void mapping(IO &io, MemoryRegion &region)
+    static void mapping(IO &io, SpmConfig &spm)
     {
-        io.mapRequired("start-address", region.startAddress);
-        io.mapRequired("total-size", region.totalSize);
-        io.mapOptional("stack-size", region.stackSize, (uint64_t)0);
+        io.mapRequired("local-address", spm.localAddress);
+        io.mapRequired("global-address", spm.globalAddress);
+        io.mapRequired("size", spm.size);
+    }
+};
+
+template <> struct MappingTraits<MainMemoryConfig>
+{
+    static void mapping(IO &io, MainMemoryConfig &mem)
+    {
+        io.mapRequired("address", mem.address);
+        io.mapRequired("size", mem.size);
     }
 };
 
@@ -85,6 +110,7 @@ template <> struct MappingTraits<WorkerCoreConfig>
         io.mapRequired("count", config.count);
         io.mapRequired("i-spm", config.iSpm);
         io.mapRequired("d-spm", config.dSpm);
+        io.mapRequired("stack-size", config.stackSize);
         io.mapRequired("vreg-length", config.vregLength);
     }
 };
@@ -94,6 +120,7 @@ template <> struct MappingTraits<ManagementCoreConfig>
     static void mapping(IO &io, ManagementCoreConfig &config)
     {
         io.mapRequired("main-memory", config.mainMemory);
+        io.mapRequired("stack-size", config.stackSize);
     }
 };
 
@@ -110,15 +137,17 @@ template <> struct MappingTraits<multivic::HardwareConfig>
 
         // Flatten into the flat structure
         config.workerCoreCount = workerCores.count;
-        config.workerISpmStartAddress = workerCores.iSpm.startAddress;
-        config.workerISpmTotalSize = workerCores.iSpm.totalSize;
-        config.workerDSpmStartAddress = workerCores.dSpm.startAddress;
-        config.workerDSpmStackSize = workerCores.dSpm.stackSize;
-        config.workerDSpmTotalSize = workerCores.dSpm.totalSize;
+        config.workerISpmLocalAddress = workerCores.iSpm.localAddress;
+        config.workerISpmGlobalAddress = workerCores.iSpm.globalAddress;
+        config.workerISpmSize = workerCores.iSpm.size;
+        config.workerDSpmLocalAddress = workerCores.dSpm.localAddress;
+        config.workerDSpmGlobalAddress = workerCores.dSpm.globalAddress;
+        config.workerDSpmSize = workerCores.dSpm.size;
+        config.workerStackSize = workerCores.stackSize;
         config.workerVregLength = workerCores.vregLength;
-        config.managementMainMemoryStartAddress = managementCore.mainMemory.startAddress;
-        config.managementMainMemoryStackSize = managementCore.mainMemory.stackSize;
-        config.managementMainMemoryTotalSize = managementCore.mainMemory.totalSize;
+        config.managementMainMemoryAddress = managementCore.mainMemory.address;
+        config.managementMainMemorySize = managementCore.mainMemory.size;
+        config.managementStackSize = managementCore.stackSize;
     }
 };
 
