@@ -23,6 +23,9 @@
 #include "llvm/Target/TargetMachine.h"
 #include "llvm/Target/TargetOptions.h"
 #include "llvm/TargetParser/Host.h"
+// LLVM optimization pipeline (new pass manager)
+#include "llvm/Passes/OptimizationLevel.h"
+#include "llvm/Passes/PassBuilder.h"
 
 namespace multivic
 {
@@ -45,69 +48,83 @@ std::unique_ptr<llvm::Module> convertMLIRToLLVMIR(mlir::MLIRContext *mlirContext
     return llvmModule;
 }
 
-void generateObjectFile(llvm::Module &llvmModule, const std::string &outputFilename, const TargetArchEnum targetArch)
+static void initLLVMForTarget(TargetArchEnum arch)
 {
-    std::string targetTripleStr;
-    std::string cpu;
-    std::string features;
-    std::optional<llvm::Reloc::Model> relocModel;
-
-    if (targetArch == HOST)
+    if (arch == HOST)
     {
-        // Setup LLVM target machine
         LLVMInitializeX86TargetInfo();
         LLVMInitializeX86Target();
         LLVMInitializeX86TargetMC();
         LLVMInitializeX86AsmPrinter();
         LLVMInitializeX86AsmParser();
-
-        targetTripleStr = llvm::sys::getDefaultTargetTriple();
-        cpu = "generic";
-        features = "";
-        relocModel = std::optional<llvm::Reloc::Model>(llvm::Reloc::Model::PIC_);
     }
-    else if (targetArch == RISCV32_BAREMETAL || targetArch == MULTIVIC)
+    else if (arch == RISCV32_BAREMETAL || arch == MULTIVIC)
     {
-        // Setup LLVM target machine
         LLVMInitializeRISCVTargetInfo();
         LLVMInitializeRISCVTarget();
         LLVMInitializeRISCVTargetMC();
         LLVMInitializeRISCVAsmPrinter();
         LLVMInitializeRISCVAsmParser();
+    }
+}
 
-        targetTripleStr = "riscv32-unknown-elf";
-        cpu = "generic";
-        features = "+m,+a,+f";
-        relocModel = std::optional<llvm::Reloc::Model>(llvm::Reloc::Model::Static);
+static TargetConfig makeTargetConfig(TargetArchEnum arch, bool vectorized)
+{
+    TargetConfig cfg{};
+    if (arch == HOST)
+    {
+        cfg.tripleStr = llvm::sys::getDefaultTargetTriple();
+        cfg.cpu = "generic";
+        cfg.features = "";
+        cfg.reloc = llvm::Reloc::Model::PIC_;
+        // abiName left empty
+    }
+    else if (arch == RISCV32_BAREMETAL || arch == MULTIVIC)
+    {
+        cfg.tripleStr = "riscv32-unknown-elf";
+        cfg.cpu = vectorized ? "generic-rv32" : "generic";
+        cfg.features = vectorized ? "+m,+a,+f,+zve32f,+zvl512b" : "+m,+a,+f";
+        cfg.reloc = llvm::Reloc::Model::Static;
+        cfg.abiName = "ilp32f";
     }
     else
     {
-        llvm::errs() << "Unsupported target architecture: " << targetArch << "\n";
+        llvm::errs() << "Unsupported target architecture: " << arch << "\n";
         exit(1);
     }
+    return cfg;
+}
 
-    // Get the target triple
-    llvm::Triple targetTriple(targetTripleStr);
-    llvmModule.setTargetTriple(targetTriple);
+static std::unique_ptr<llvm::TargetMachine> makeTargetMachine(
+    const llvm::Target &target, const TargetConfig &cfg, llvm::CodeGenOptLevel cgOpt = llvm::CodeGenOptLevel::Default)
+{
+    llvm::TargetOptions topts;
+    if (!cfg.abiName.empty())
+        topts.MCOptions.ABIName = cfg.abiName;
+    return std::unique_ptr<llvm::TargetMachine>(target.createTargetMachine(
+        llvm::Triple(cfg.tripleStr), cfg.cpu, cfg.features, topts, cfg.reloc, std::nullopt, cgOpt));
+}
 
-    // Lookup the target in the registry
-    std::string error;
-    auto target = llvm::TargetRegistry::lookupTarget(targetTriple, error);
-    if (!target)
-    {
-        llvm::errs() << "Failed to lookup target: " << error << "\n";
-        exit(1);
-    }
+static void runO3Optimizations(llvm::Module &module, llvm::TargetMachine *TM)
+{
+    llvm::LoopAnalysisManager LAM;
+    llvm::FunctionAnalysisManager FAM;
+    llvm::CGSCCAnalysisManager CGAM;
+    llvm::ModuleAnalysisManager MAM;
 
-    llvm::outs() << "Compiling for target triple: " << targetTripleStr << "\n";
+    llvm::PassBuilder PB(TM);
+    PB.registerModuleAnalyses(MAM);
+    PB.registerCGSCCAnalyses(CGAM);
+    PB.registerFunctionAnalyses(FAM);
+    PB.registerLoopAnalyses(LAM);
+    PB.crossRegisterProxies(LAM, FAM, CGAM, MAM);
 
-    // Create the target machine
-    llvm::TargetOptions targetOptions;
-    auto *targetMachine = target->createTargetMachine(targetTriple, cpu, features, targetOptions, relocModel);
+    llvm::ModulePassManager MPM = PB.buildPerModuleDefaultPipeline(llvm::OptimizationLevel::O3);
+    MPM.run(module, MAM);
+}
 
-    llvmModule.setDataLayout(targetMachine->createDataLayout());
-
-    // Setup the output file
+static void emitObject(llvm::Module &module, llvm::TargetMachine *TM, llvm::StringRef outputFilename)
+{
     std::error_code ec;
     llvm::raw_fd_ostream dest(outputFilename, ec, llvm::sys::fs::OpenFlags::OF_None);
     if (ec)
@@ -115,21 +132,66 @@ void generateObjectFile(llvm::Module &llvmModule, const std::string &outputFilen
         llvm::errs() << "Failed to open output file: " << ec.message() << "\n";
         exit(1);
     }
-
-    // Create a pass manager to emit the object code
-    llvm::legacy::PassManager pass;
+    llvm::legacy::PassManager PM;
     auto fileType = llvm::CodeGenFileType::ObjectFile;
-
-    if (targetMachine->addPassesToEmitFile(pass, dest, nullptr, fileType))
+    if (TM->addPassesToEmitFile(PM, dest, nullptr, fileType))
     {
         llvm::errs() << "Target machine can't emit a file of this type\n";
         exit(1);
     }
-
-    pass.run(llvmModule);
+    PM.run(module);
     dest.flush();
+}
 
+void generateObjectFile(llvm::Module &llvmModule, const std::string &outputFilename, const TargetArchEnum targetArch)
+{
+    initLLVMForTarget(targetArch);
+    auto cfg = makeTargetConfig(targetArch, false);
+
+    llvm::Triple triple(cfg.tripleStr);
+    llvmModule.setTargetTriple(triple);
+
+    std::string error;
+    auto target = llvm::TargetRegistry::lookupTarget(triple, error);
+    if (!target)
+    {
+        llvm::errs() << "Failed to lookup target: " << error << "\n";
+        exit(1);
+    }
+    llvm::outs() << "Compiling for target triple: " << cfg.tripleStr << "\n";
+
+    auto TM = makeTargetMachine(*target, cfg, llvm::CodeGenOptLevel::Default);
+    llvmModule.setDataLayout(TM->createDataLayout());
+
+    emitObject(llvmModule, TM.get(), outputFilename);
     llvm::outs() << "Successfully emitted object file: " << outputFilename << "\n";
+}
+
+void generateObjectFileVectorized(llvm::Module &llvmModule, const std::string &outputFilename,
+                                  const TargetArchEnum targetArch)
+{
+    initLLVMForTarget(targetArch);
+    auto cfg = makeTargetConfig(targetArch, true);
+
+    llvm::Triple triple(cfg.tripleStr);
+    llvmModule.setTargetTriple(triple);
+
+    std::string error;
+    auto target = llvm::TargetRegistry::lookupTarget(triple, error);
+    if (!target)
+    {
+        llvm::errs() << "Failed to lookup target: " << error << "\n";
+        exit(1);
+    }
+    llvm::outs() << "Compiling (vectorized) for target triple: " << cfg.tripleStr << "\n";
+
+    auto TM = makeTargetMachine(*target, cfg, llvm::CodeGenOptLevel::Default);
+    llvmModule.setDataLayout(TM->createDataLayout());
+
+    runO3Optimizations(llvmModule, TM.get());
+
+    emitObject(llvmModule, TM.get(), outputFilename);
+    llvm::outs() << "Successfully emitted vectorized object file: " << outputFilename << "\n";
 }
 
 void writeLLVMIRToFile(llvm::Module &llvmModule, const std::string &filename)

@@ -103,8 +103,16 @@ int main(int argc, char **argv)
                                         intermediateIRDir.getValue() + "/management_module.ll");
         }
 
-        multivic::generateObjectFile(*workerCoresLLVMModulePtr, outputDir.getValue() + "/worker_core_module.o",
-                                     targetArch.getValue());
+        // Generate a vectorized object file for the worker cores to leverage RVV
+        multivic::generateObjectFileVectorized(*workerCoresLLVMModulePtr,
+                                               outputDir.getValue() + "/worker_core_module.o", targetArch.getValue());
+
+        // Save optimized IR after vectorization for inspection
+        if (intermediateIRDir.getValue() != "")
+        {
+            multivic::writeLLVMIRToFile(*workerCoresLLVMModulePtr,
+                                        intermediateIRDir.getValue() + "/worker_module-optimized.ll");
+        }
         multivic::generateObjectFile(*managementCoreLLVMModulePtr, outputDir.getValue() + "/management_core_module.o",
                                      targetArch.getValue());
     }
