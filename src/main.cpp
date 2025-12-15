@@ -17,13 +17,10 @@
 static llvm::cl::opt<std::string> inputFilename(llvm::cl::Positional, llvm::cl::desc("<input mlir file>"),
                                                 llvm::cl::Required);
 
-// TODO make optional, remove default value, otherwise multithreading is always disabled and debug output is always
-// generated
 static llvm::cl::opt<std::string> intermediateIRDir(
     "intermediate-ir-dir",
     llvm::cl::desc(
-        "Directory to save the intermediate IR files. IMPORTANT: If set compiler passes are not multithreaded"),
-    llvm::cl::init("./data/intermediate-results/"));
+        "Directory to save the intermediate IR files. IMPORTANT: If set compiler passes are not multithreaded"));
 
 static llvm::cl::opt<std::string> outputDir("o", llvm::cl::desc("Output directory for the generated object file(s)"),
                                             llvm::cl::Required);
