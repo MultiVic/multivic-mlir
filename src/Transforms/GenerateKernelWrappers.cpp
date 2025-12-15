@@ -79,11 +79,7 @@ struct GenerateKernelWrappersPass : public multivic::impl::GenerateKernelWrapper
             Value structPtr = packedArgsVoidPtr;
 
             // Address of D-SPM in different address spaces. Used for adress remapping
-            // TODO hardcoded here, should be obtained from target info later
-            // Won't work with multiple different worker cores anyways
-            const uint32_t globalBase = 0x20010000;
-            const uint32_t localBase = 0x80010000;
-            const int32_t offset = globalBase - localBase;
+            const int32_t offset = this->workerAddressOffset;
 
             // Unpack arguments
             SmallVector<Value> unpackedArgs;

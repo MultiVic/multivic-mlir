@@ -71,7 +71,8 @@ def GenerateKernelWrappers : Pass<"generate-kernel-wrappers", "::mlir::ModuleOp"
   let dependentDialects = ["::mlir::LLVM::LLVMDialect"];
   
   let options = [
-    Option<"indexBitwidth", "index-bitwidth", "unsigned", "64", "Bitwidth for lowering index type (pointer arithmetic)">
+    Option<"indexBitwidth", "index-bitwidth", "unsigned", "64", "Bitwidth for lowering index type (pointer arithmetic)">,
+    Option<"workerAddressOffset", "worker-address-offset", "int", "-0x60000000", "Address offset (LOCAL_SPM_BASE - GLOBAL_SPM_BASE) for worker core scratchpad memory">,
   ];
 }
 
