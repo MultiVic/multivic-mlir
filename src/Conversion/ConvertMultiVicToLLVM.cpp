@@ -58,10 +58,14 @@ struct AllocSPMOpLowering : public ConvertOpToLLVMPattern<multivic::AllocSPMOp>
         // Call to custom SPM allocation function
         Type voidPtrType = LLVM::LLVMPointerType::get(getContext());
         Type indexType = typeConverter->convertType(rewriter.getIndexType());
+        Type int16Type = IntegerType::get(getContext(), 16);
 
-        LLVM::LLVMFuncOp allocFunc = getOrInsertFunc(op, "alloc_spm", voidPtrType, {indexType}, rewriter);
+        // TODO For now, we use core_id = 0, use core_id attribute later (needs to be annotated in earlier pass)
+        LLVM::ConstantOp zero =
+            rewriter.create<LLVM::ConstantOp>(loc, int16Type, rewriter.getIntegerAttr(int16Type, 0));
+        LLVM::LLVMFuncOp allocFunc = getOrInsertFunc(op, "alloc_spm", voidPtrType, {indexType, int16Type}, rewriter);
 
-        Value allocatedPtr = rewriter.create<LLVM::CallOp>(loc, allocFunc, ValueRange{sizeValue}).getResult();
+        Value allocatedPtr = rewriter.create<LLVM::CallOp>(loc, allocFunc, ValueRange{sizeValue, zero}).getResult();
 
         // Construct LLVM MemRef Descriptor
         Type llvmDescType = typeConverter->convertType(memRefType);
@@ -105,13 +109,16 @@ struct DeallocSPMOpLowering : public ConvertOpToLLVMPattern<multivic::DeallocSPM
         // Prepare function signature for "void free_spm(void *ptr)"
         Type voidType = LLVM::LLVMVoidType::get(getContext());
         Type voidPtrType = LLVM::LLVMPointerType::get(getContext());
+        Type int16Type = IntegerType::get(getContext(), 16);
 
         // Insert or get the function symbol
-        LLVM::LLVMFuncOp freeFunc = getOrInsertFunc(op, "free_spm", voidType, {voidPtrType}, rewriter);
+        LLVM::LLVMFuncOp freeFunc = getOrInsertFunc(op, "free_spm", voidType, {voidPtrType, int16Type}, rewriter);
 
+        // TODO For now, we use core_id = 0, use core_id attribute later (needs to be annotated in earlier pass)
+        LLVM::ConstantOp zero =
+            rewriter.create<LLVM::ConstantOp>(loc, int16Type, rewriter.getIntegerAttr(int16Type, 0));
         // Call the function
-        rewriter.create<LLVM::CallOp>(loc, freeFunc, ValueRange{allocatedPtr});
-
+        rewriter.create<LLVM::CallOp>(loc, freeFunc, ValueRange{allocatedPtr, zero});
         // Erase the original operation
         rewriter.eraseOp(op);
 

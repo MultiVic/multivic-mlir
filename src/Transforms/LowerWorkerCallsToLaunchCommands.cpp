@@ -24,6 +24,7 @@ struct LowerWorkerCallsToLaunchCommandsPass
         MLIRContext *context = module.getContext();
         OpBuilder builder(context);
 
+        Type i16Type = IntegerType::get(context, 16);
         Type i32Type = IntegerType::get(context, 32);
         Type ptrType = LLVM::LLVMPointerType::get(context);
         Type voidType = LLVM::LLVMVoidType::get(context);
@@ -33,8 +34,9 @@ struct LowerWorkerCallsToLaunchCommandsPass
         {
             OpBuilder::InsertionGuard guard(builder);
             builder.setInsertionPointToStart(module.getBody());
-            builder.create<LLVM::LLVMFuncOp>(module.getLoc(), "launch_kernel",
-                                             LLVM::LLVMFunctionType::get(voidType, {i32Type, ptrType, i32Type}));
+            builder.create<LLVM::LLVMFuncOp>(
+                module.getLoc(), "launch_kernel",
+                LLVM::LLVMFunctionType::get(voidType, {i32Type, ptrType, i32Type, i16Type}));
         }
 
         // Iterate over all LLVM::CallOp in the module
@@ -76,11 +78,13 @@ struct LowerWorkerCallsToLaunchCommandsPass
 
             Value sizeBytesLong = builder.create<LLVM::PtrToIntOp>(loc, i32Type, sizeGep);
 
+            // TODO Use coreId = 0 for now, change later on to the actual coreId
+            Value coreIdVal = builder.create<LLVM::ConstantOp>(loc, i16Type, builder.getI16IntegerAttr(0));
             // Call launch_kernel
-            Value idVal = builder.create<LLVM::ConstantOp>(loc, i32Type, kernelId);
+            Value kernelIdVal = builder.create<LLVM::ConstantOp>(loc, i32Type, kernelId);
 
             builder.create<LLVM::CallOp>(loc, TypeRange{}, "launch_kernel",
-                                         ValueRange{idVal, structPtr, sizeBytesLong});
+                                         ValueRange{kernelIdVal, structPtr, sizeBytesLong, coreIdVal});
 
             // Erase the original call
             callOp.erase();
