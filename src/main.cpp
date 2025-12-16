@@ -86,7 +86,7 @@ int main(int argc, char **argv)
     {
         if (multivicTargetConfig.getValue() == "")
         {
-            llvm::errs() << "MultiVic target config file must be specified when targeting MultiVic architecture\n";
+            llvm::errs() << "multivic-target-config must be specified when targeting MultiVic architecture\n";
             return 1;
         }
 

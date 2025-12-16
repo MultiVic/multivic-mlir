@@ -173,6 +173,7 @@ void MLIRPipelines::applyMLIRPipelineManagementCore(mlir::OwningOpRef<mlir::Modu
                            "finalize-memref-to-llvm{index-bitwidth=32},"
                            "convert-func-to-llvm{index-bitwidth=32},"
                            "lower-worker-calls-to-launch-commands,"
+                           "insert-gem5-profiling-hooks,"
                            "canonicalize,"
                            "reconcile-unrealized-casts";
     // Parse pipeline

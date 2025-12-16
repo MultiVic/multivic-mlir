@@ -22,6 +22,8 @@ std::unique_ptr<Pass> createLowerWorkerCallsToLaunchCommandsPass();
 
 std::unique_ptr<Pass> createRemoveRedundantCopiesPass();
 
+std::unique_ptr<Pass> createInsertGem5ProfilingHooksPass();
+
 void registerMultivicTransformsPasses();
 
 } // namespace mlir::multivic

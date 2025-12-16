@@ -98,4 +98,15 @@ def RemoveRedundantCopies : Pass<"remove-redundant-copies", "::mlir::ModuleOp"> 
   let dependentDialects = ["::mlir::memref::MemRefDialect"];
 }
 
+def InsertGem5ProfilingHooks : Pass<"insert-gem5-profiling-hooks", "::mlir::ModuleOp"> {
+  let summary = "Insert gem5 profiling hooks to dump gem5 statistics.";
+  let description = [{
+    Inserts gem5 profiling hooks, e.g. around kernel launches, to dump gem5 statistics at those points.
+  }];
+
+  let constructor = "::mlir::multivic::createInsertGem5ProfilingHooksPass()";
+  let dependentDialects = ["::mlir::LLVM::LLVMDialect"];
+}
+
+
 #endif // MULTIVIC_TRANSFORMS_PASSES_TD
