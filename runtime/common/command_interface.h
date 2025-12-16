@@ -6,7 +6,6 @@
 // --- Configuration ---
 // Must match the .cmd_interface section in worker/linker.ld
 // TODO Define symbol in linker script
-#define CMD_IFACE_ADDR_GLOBAL 0x20010000
 #define CMD_IFACE_ADDR_LOCAL 0x80010000
 
 // --- Status Codes ---

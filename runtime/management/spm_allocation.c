@@ -10,25 +10,48 @@
 #error "WORKER_HEAP_SIZE not defined! Check Makefile."
 #endif
 
+#ifndef WORKER_HEAP_OFFSET
+#error "WORKER_HEAP_OFFSET not defined! Check Makefile."
+#endif
+
+#ifndef NUM_WORKER_CORES
+#error "NUM_WORKER_CORES not defined! Check Makefile."
+#endif
+
 #define SPM_ALIGNMENT 16 // 16-byte alignment
 
-static SPMManagementLLNode *spm_management_head = NULL;
+static SPMManagementLLNode *spm_management_heads[NUM_WORKER_CORES] = {NULL};
 
-void init_spm()
+// Define or declare the array of heap addresses per core
+// This should be populated at compile time or runtime initialization
+void *worker_heap_addrs[NUM_WORKER_CORES];
+
+void init_spm(uint16_t core_id)
 {
-    spm_management_head = (SPMManagementLLNode *)malloc(sizeof(SPMManagementLLNode));
+    if (core_id >= NUM_WORKER_CORES)
+    {
+        return; // Invalid core_id
+    }
 
-    spm_management_head->spm_addr = (void *)WORKER_HEAP_ADDR;
-    spm_management_head->size = WORKER_HEAP_SIZE;
-    spm_management_head->is_free = true;
-    spm_management_head->next = NULL;
+    spm_management_heads[core_id] = (SPMManagementLLNode *)malloc(sizeof(SPMManagementLLNode));
+
+    spm_management_heads[core_id]->spm_addr =
+        (void *)((uint32_t)WORKER_HEAP_ADDR + core_id * (uint32_t)WORKER_HEAP_OFFSET);
+    spm_management_heads[core_id]->size = (size_t)WORKER_HEAP_SIZE;
+    spm_management_heads[core_id]->is_free = true;
+    spm_management_heads[core_id]->next = NULL;
 }
 
-void *alloc_spm(size_t size_bytes)
+void *alloc_spm(size_t size_bytes, uint16_t core_id)
 {
-    if (spm_management_head == NULL)
+    if (core_id >= NUM_WORKER_CORES)
     {
-        init_spm();
+        return NULL; // Invalid core_id
+    }
+
+    if (spm_management_heads[core_id] == NULL)
+    {
+        init_spm(core_id);
     }
     if (size_bytes == 0)
     {
@@ -39,7 +62,7 @@ void *alloc_spm(size_t size_bytes)
     size_t aligned_size = ALIGN_UP(size_bytes, SPM_ALIGNMENT);
 
     // Linear search for a free block
-    SPMManagementLLNode *current = spm_management_head;
+    SPMManagementLLNode *current = spm_management_heads[core_id];
     while (current != NULL)
     {
         if (current->is_free && current->size >= aligned_size)
@@ -66,13 +89,13 @@ void *alloc_spm(size_t size_bytes)
     return NULL; // No suitable block found
 }
 
-void free_spm(void *ptr)
+void free_spm(void *ptr, uint16_t core_id)
 {
-    if (ptr == NULL || spm_management_head == NULL)
+    if (ptr == NULL || core_id >= NUM_WORKER_CORES || spm_management_heads[core_id] == NULL)
         return;
 
     // Find the block corresponding to the pointer
-    SPMManagementLLNode *current = spm_management_head;
+    SPMManagementLLNode *current = spm_management_heads[core_id];
     while (current != NULL)
     {
         if (current->spm_addr == ptr)
@@ -88,7 +111,7 @@ void free_spm(void *ptr)
         return;
 
     // Coalesce adjacent free blocks
-    current = spm_management_head;
+    current = spm_management_heads[core_id];
     while (current != NULL && current->next != NULL)
     {
         if (current->is_free && current->next->is_free)
