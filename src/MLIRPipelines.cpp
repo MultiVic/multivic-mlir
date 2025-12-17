@@ -39,6 +39,7 @@ void MLIRPipelines::applyMLIRPipelineWithSplit(mlir::OwningOpRef<mlir::ModuleOp>
         "cse,"
         "func.func(stablehlo-legalize-to-linalg),"
         "func.func(linalg-fuse-elementwise-ops),"
+        "func.func(hoist-tensor-allocations),"
         "func.func(mark-worker-core-computations),"
         "cluster-worker-ops,"
         "outline-worker-core-computations,"
@@ -50,6 +51,7 @@ void MLIRPipelines::applyMLIRPipelineWithSplit(mlir::OwningOpRef<mlir::ModuleOp>
                                                                   // insert copies around the out params)
         "infer-kernel-access-attributes,"
         "insert-explicit-data-movements,"
+        "canonicalize,"
         "remove-redundant-copies,"
         "assign-kernel-ids,"
         "func.func(expand-strided-metadata),"

@@ -108,5 +108,14 @@ def InsertGem5ProfilingHooks : Pass<"insert-gem5-profiling-hooks", "::mlir::Modu
   let dependentDialects = ["::mlir::LLVM::LLVMDialect"];
 }
 
+def HoistTensorAllocations : Pass<"hoist-tensor-allocations", "::mlir::func::FuncOp"> {
+  let summary = "Hoist tensor.empty to the start of the block (static shape) or definition of parameters (dynamic shapes).";
+  let description = [{
+    Hoists tensor allocations tensor.empty to the start of the block for static shapes, or to the definition of shape parameters for dynamic shapes.
+  }];
+
+  let constructor = "::mlir::multivic::createHoistTensorAllocationsPass()";
+  let dependentDialects = ["::mlir::tensor::TensorDialect"];
+}
 
 #endif // MULTIVIC_TRANSFORMS_PASSES_TD
