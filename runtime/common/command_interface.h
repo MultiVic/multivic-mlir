@@ -18,12 +18,12 @@ typedef enum
 } CmdStatus;
 
 // --- Mailbox Structure ---
-// 128 Bytes total size
+// 512 Bytes total size
 // TODO Make the args_buffer size dependent on total size defined in linker script
 typedef struct
 {
     volatile uint32_t status; // 0x00
     uint32_t kernel_id;       // 0x04
     uint64_t reserved;        // 0x08 (Padding/Alignment)
-    uint8_t args_buffer[112]; // 0x10 (Generic buffer for arguments)
+    uint8_t args_buffer[496]; // 0x10 (Generic buffer for arguments)
 } CommandInterface;
