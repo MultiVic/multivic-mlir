@@ -48,7 +48,18 @@ struct OutlineWorkerCoreComputationsPass
     // Helper to check if an op should be cloned (constant) or passed as arg
     bool isCloneable(Operation *op)
     {
-        return op && (isa<arith::ConstantOp>(op) || isa<tensor::EmptyOp>(op) || isa<tensor::SplatOp>(op));
+        return op && (isa<arith::ConstantOp>(op) || isa<tensor::SplatOp>(op));
+    }
+
+    // Helper: converts static types to dynamic types (e.g., tensor<32xf32> -> tensor<?xf32>)
+    Type makeDynamic(Type type)
+    {
+        if (auto tensorTy = dyn_cast<RankedTensorType>(type))
+        {
+            return RankedTensorType::get(SmallVector<int64_t>(tensorTy.getRank(), ShapedType::kDynamic),
+                                         tensorTy.getElementType(), tensorTy.getEncoding());
+        }
+        return type;
     }
 
     void runOnOperation() override
@@ -194,13 +205,13 @@ struct OutlineWorkerCoreComputationsPass
         SmallVector<Type> inputTypes;
         for (Value v : inputs)
         {
-            inputTypes.push_back(v.getType());
+            inputTypes.push_back(makeDynamic(v.getType()));
         }
 
         SmallVector<Type> outputTypes;
         for (Value v : outputs)
         {
-            outputTypes.push_back(v.getType());
+            outputTypes.push_back(makeDynamic(v.getType()));
         }
 
         // Create function
@@ -210,7 +221,7 @@ struct OutlineWorkerCoreComputationsPass
         OpBuilder moduleBuilder(hostFunc);
         auto kernelFunc = moduleBuilder.create<func::FuncOp>(loc, name, funcType);
         kernelFunc->setAttr("multivic.worker_kernel", hostBuilder.getUnitAttr());
-        kernelFunc->setAttr("llvm.bareptr", hostBuilder.getUnitAttr());
+        // kernelFunc->setAttr("llvm.bareptr", hostBuilder.getUnitAttr());
         kernelFunc.setPrivate();
         symbolTable.insert(kernelFunc);
 
@@ -236,7 +247,22 @@ struct OutlineWorkerCoreComputationsPass
         // Clone cluster operations
         for (Operation *op : clusterOps)
         {
-            kernelBuilder.clone(*op, mapper);
+            Operation *cloned = kernelBuilder.clone(*op, mapper);
+
+            // Produce dynamic results
+            for (Value result : cloned->getResults())
+            {
+                if (auto tensorType = dyn_cast<RankedTensorType>(result.getType()))
+                {
+                    Type dynamicType = makeDynamic(tensorType);
+                    if (tensorType != dynamicType)
+                    {
+                        // Modify the type of the Value in-place.
+                        // This is valid for Linalg ops as they support dynamic shapes.
+                        result.setType(dynamicType);
+                    }
+                }
+            }
         }
 
         // Create return
@@ -248,14 +274,40 @@ struct OutlineWorkerCoreComputationsPass
         kernelBuilder.create<func::ReturnOp>(loc, returns);
 
         // --- Call generation phase ---
-        auto callOp = hostBuilder.create<func::CallOp>(loc, kernelFunc, inputs.getArrayRef());
-
-        // Replace uses
-        auto outputIt = outputs.begin();
-        for (Value newResult : callOp.getResults())
+        // Cast static host inputs to dynamic kernel inputs
+        SmallVector<Value> castedInputs;
+        for (auto [input, targetType] : llvm::zip(inputs, inputTypes))
         {
-            Value oldResult = *outputIt++;
-            oldResult.replaceAllUsesWith(newResult);
+            if (input.getType() != targetType)
+            {
+                Value cast = hostBuilder.create<tensor::CastOp>(loc, targetType, input);
+                castedInputs.push_back(cast);
+            }
+            else
+            {
+                castedInputs.push_back(input);
+            }
+        }
+
+        auto callOp = hostBuilder.create<func::CallOp>(loc, kernelFunc, castedInputs);
+
+        // Cast dynamic outputs to static shapes
+        auto outputIt = outputs.begin();
+        for (Value dynResult : callOp.getResults())
+        {
+            Value originalResults = *outputIt++;
+
+            if (dynResult.getType() != originalResults.getType())
+            {
+                Value castBack = hostBuilder.create<tensor::CastOp>(loc, originalResults.getType(), dynResult);
+                // Replace all uses of the original result with the casted value
+                originalResults.replaceAllUsesWith(castBack);
+            }
+            else
+            {
+                // Types match, just replace uses directly
+                originalResults.replaceAllUsesWith(dynResult);
+            }
         }
 
         // Erase original ops (in reverse order to avoid use-def issues)

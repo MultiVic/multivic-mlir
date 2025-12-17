@@ -47,7 +47,7 @@ struct InsertExplicitDataMovementsPass
             {
                 if (auto mrt = dyn_cast<MemRefType>(t))
                 {
-                    // Create MemRef with same shape/element, but Default (Identity) Layout
+                    // Ensure we keep the shape (likely dynamic) but strip affine maps
                     canonicalInputTypes.push_back(MemRefType::get(mrt.getShape(), mrt.getElementType()));
                 }
                 else
@@ -103,7 +103,10 @@ struct InsertExplicitDataMovementsPass
                 OpBuilder builder(callOp);
                 Location loc = callOp.getLoc();
 
-                SmallVector<Value> scratchpadBuffers;
+                // Values passed to the call (dynamic shapes)
+                SmallVector<Value> newCallArgs;
+                // Hold the actual buffers allocated (static types)
+                SmallVector<Value> allocatedBuffers;
 
                 // 1. Alloc & Copy (Host -> Scratchpad)
                 for (auto [idx, pair] : llvm::enumerate(llvm::zip(callOp.getOperands(), canonicalInputTypes)))
@@ -113,18 +116,39 @@ struct InsertExplicitDataMovementsPass
                     // Check access mode from Callee
                     StringRef access = "read_write"; // Default to read_write
 
+                    // Peak through cast to find static source
+                    Value sourceBuffer = operand;
+                    MemRefType allocationType = dyn_cast<MemRefType>(canonicalType);
+
+                    while (auto castOp = sourceBuffer.getDefiningOp<memref::CastOp>())
+                    {
+                        sourceBuffer = castOp.getSource();
+                    }
+
+                    // Determine allocation type
+                    if (auto staticSourceType = dyn_cast<MemRefType>(sourceBuffer.getType()))
+                    {
+                        if (staticSourceType.hasStaticShape() && allocationType)
+                        {
+                            // Create a MemRefType with the STATIC shape but generic layout
+                            allocationType =
+                                MemRefType::get(staticSourceType.getShape(), staticSourceType.getElementType());
+                        }
+                    }
+
                     // Attempt to get the attribute
                     if (auto attr = kernel.getArgAttrOfType<StringAttr>(idx, "multivic.access"))
                     {
                         access = attr.getValue();
                     }
 
-                    if (auto memrefType = dyn_cast<MemRefType>(canonicalType))
+                    if (allocationType)
                     {
                         auto allocOp =
-                            builder.create<multivic::AllocSPMOp>(loc, memrefType, ValueRange{}, IntegerAttr());
+                            builder.create<multivic::AllocSPMOp>(loc, allocationType, ValueRange{}, IntegerAttr());
 
-                        scratchpadBuffers.push_back(allocOp.getMemref());
+                        Value scratchpad = allocOp.getMemref();
+                        allocatedBuffers.push_back(scratchpad);
 
                         // SMART COPY IN:
                         // Copy if it is "read" OR "read_write".
@@ -133,30 +157,46 @@ struct InsertExplicitDataMovementsPass
                         {
                             builder.create<memref::CopyOp>(loc, operand, allocOp.getMemref());
                         }
+
+                        if (scratchpad.getType() != canonicalType)
+                        {
+                            Value castArg = builder.create<memref::CastOp>(loc, canonicalType, scratchpad);
+                            newCallArgs.push_back(castArg);
+                        }
+                        else
+                        {
+                            newCallArgs.push_back(scratchpad);
+                        }
                     }
                     else
                     {
-                        scratchpadBuffers.push_back(operand);
+                        // Pass through non-memref args (e.g. indices)
+                        newCallArgs.push_back(operand);
+                        allocatedBuffers.push_back(operand);
                     }
                 }
 
                 // 2. Perform the Call (Canonical -> Canonical)
                 auto newCallOp =
-                    builder.create<func::CallOp>(loc, kernel.getSymName(), canonicalResultTypes, scratchpadBuffers);
+                    builder.create<func::CallOp>(loc, kernel.getSymName(), canonicalResultTypes, newCallArgs);
 
                 builder.setInsertionPointAfter(newCallOp);
 
                 // 3. Copy Back (Scratchpad -> Host)
                 // In bufferization, output buffers are usually passed as args.
                 // We copy from the scratchpad buffer back to the original host buffer.
-                // Note: We use the scratchpad buffers used as arguments for the copy source.
-                // (If the kernel returns new memrefs, you'd use newCallOp.getResults())
                 int argIdx = 0;
                 for (Value originalOperand : callOp.getOperands())
                 {
-                    if (isa<MemRefType>(originalOperand.getType()))
+                    Value sourceBuffer = originalOperand;
+                    if (auto castOp = originalOperand.getDefiningOp<memref::CastOp>())
                     {
-                        Value spadBuffer = scratchpadBuffers[argIdx];
+                        sourceBuffer = castOp.getSource();
+                    }
+
+                    if (isa<MemRefType>(sourceBuffer.getType()))
+                    {
+                        Value spadBuffer = allocatedBuffers[argIdx];
 
                         // Default to "write" if no attribute is found, ensuring copy-back
                         StringRef access = "read_write"; // Default to read_write
@@ -172,14 +212,14 @@ struct InsertExplicitDataMovementsPass
                         // Do NOT copy if "read" (Input)
                         if (access == "write" || access == "read_write")
                         {
-                            builder.create<memref::CopyOp>(loc, spadBuffer, originalOperand);
+                            builder.create<memref::CopyOp>(loc, spadBuffer, sourceBuffer);
                         }
                     }
                     argIdx++;
                 }
 
                 // 4. Dealloc
-                for (Value buffer : scratchpadBuffers)
+                for (Value buffer : allocatedBuffers)
                 {
                     if (isa<MemRefType>(buffer.getType()))
                     {

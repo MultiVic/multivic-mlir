@@ -52,6 +52,7 @@ void MLIRPipelines::applyMLIRPipelineWithSplit(mlir::OwningOpRef<mlir::ModuleOp>
         "insert-explicit-data-movements,"
         "remove-redundant-copies,"
         "assign-kernel-ids,"
+        "func.func(expand-strided-metadata),"
         "split-module";
 
     // Parse pipeline
@@ -116,7 +117,6 @@ void MLIRPipelines::applyMLIRPipelineWorkerCores(mlir::OwningOpRef<mlir::ModuleO
         "func.func(buffer-hoisting),"
         "func.func(promote-buffers-to-stack{max-alloc-size-in-bytes=65536})," // XXX Be careful with stack overflow
         "func.func(convert-linalg-to-affine-loops),"
-        "expand-strided-metadata,"
         "lower-affine,"
         // "memref-expand,"
         "convert-scf-to-cf,"
@@ -163,7 +163,6 @@ void MLIRPipelines::applyMLIRPipelineManagementCore(mlir::OwningOpRef<mlir::Modu
 
     // Define pipeline passes with strings (mlir-opt Syntax)
     std::string pipeline = "func.func(convert-linalg-to-affine-loops),"
-                           "expand-strided-metadata,"
                            "lower-affine,"
                            "convert-scf-to-cf,"
                            "convert-arith-to-llvm{index-bitwidth=32},"
