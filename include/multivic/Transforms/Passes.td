@@ -118,4 +118,17 @@ def HoistTensorAllocations : Pass<"hoist-tensor-allocations", "::mlir::func::Fun
   let dependentDialects = ["::mlir::tensor::TensorDialect"];
 }
 
+def TileAndFuseLinalg : Pass<"tile-and-fuse-linalg", "::mlir::func::FuncOp"> {
+  let summary = "Tile and greedy fuse linalg ops and assign core ids to tiles.";
+  let description = [{
+    Tiles and greedily fuses linalg operations, then assigns core IDs to the tiles for distribution across multiple cores.
+  }];
+  let constructor = "::mlir::multivic::createTileAndFuseLinalgPass()";
+  let dependentDialects = ["::mlir::linalg::LinalgDialect"];
+
+  let options = [
+    Option<"numCores", "num-cores", "unsigned", "2", "Number of cores to distribute computations to">,
+  ];
+}
+
 #endif // MULTIVIC_TRANSFORMS_PASSES_TD

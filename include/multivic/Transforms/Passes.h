@@ -17,6 +17,7 @@ std::unique_ptr<Pass> createInsertExplicitDataMovementsPass();
 std::unique_ptr<Pass> createSplitModulePass();
 
 std::unique_ptr<Pass> createAssignKernelIDsPass();
+std::unique_ptr<Pass> createTileAndFuseLinalgPass();
 std::unique_ptr<Pass> createGenerateKernelWrappersPass();
 std::unique_ptr<Pass> createLowerWorkerCallsToLaunchCommandsPass();
 

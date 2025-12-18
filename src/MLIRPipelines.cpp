@@ -39,9 +39,12 @@ void MLIRPipelines::applyMLIRPipelineWithSplit(mlir::OwningOpRef<mlir::ModuleOp>
         "cse,"
         "func.func(stablehlo-legalize-to-linalg),"
         "func.func(linalg-fuse-elementwise-ops),"
-        "func.func(hoist-tensor-allocations),"
-        "func.func(mark-worker-core-computations),"
-        "cluster-worker-ops,"
+        "func.func(tile-and-fuse-linalg{num-cores=" +
+        std::to_string(hwConfig.workerCoreCount) +
+        "}),"
+        //"func.func(hoist-tensor-allocations),"
+        //"func.func(mark-worker-core-computations),"
+        //"cluster-worker-ops,"
         "outline-worker-core-computations,"
         "canonicalize,"
         "one-shot-bufferize{bufferize-function-boundaries},"
