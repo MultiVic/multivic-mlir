@@ -179,6 +179,8 @@ struct InsertExplicitDataMovementsPass
                 // 2. Perform the Call (Canonical -> Canonical)
                 auto newCallOp =
                     builder.create<func::CallOp>(loc, kernel.getSymName(), canonicalResultTypes, newCallArgs);
+                // Preserve attributes from the original call operation
+                newCallOp->setAttrs(callOp->getAttrs());
 
                 builder.setInsertionPointAfter(newCallOp);
 
