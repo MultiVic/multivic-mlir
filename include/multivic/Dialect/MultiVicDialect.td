@@ -43,7 +43,7 @@ def AllocSPMOp : MultiVic_Op<"alloc_spm", [MemoryEffects<[MemAlloc]>]> {
   let summary = "Allocates a buffer in Scratchpad Memory";
   
   // Arguments: dynamic sizes (for dynamic shapes) and optional alignment
-  let arguments = (ins Variadic<Index>:$dynamicSizes, OptionalAttr<I64Attr>:$alignment);
+  let arguments = (ins Variadic<Index>:$dynamicSizes, I64Attr:$worker_core_id, OptionalAttr<I64Attr>:$alignment);
   
   // Result: The allocated memref
   let results = (outs AnyMemRef:$memref);
@@ -57,7 +57,7 @@ def AllocSPMOp : MultiVic_Op<"alloc_spm", [MemoryEffects<[MemAlloc]>]> {
 def DeallocSPMOp : MultiVic_Op<"dealloc_spm", [MemoryEffects<[MemFree]>]> {
   let summary = "Deallocates a buffer from Scratchpad Memory";
   
-  let arguments = (ins AnyMemRef:$memref);
+  let arguments = (ins AnyMemRef:$memref, I64Attr:$worker_core_id);
   
   let assemblyFormat = "$memref attr-dict `:` type($memref)";
 }

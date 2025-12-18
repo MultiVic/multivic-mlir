@@ -108,6 +108,13 @@ struct InsertExplicitDataMovementsPass
                 // Hold the actual buffers allocated (static types)
                 SmallVector<Value> allocatedBuffers;
 
+                int64_t worker_core_id = 0;
+                if (callOp->hasAttr("multivic.worker_core_id"))
+                {
+                    worker_core_id = callOp->getAttrOfType<IntegerAttr>("multivic.worker_core_id").getInt();
+                }
+                auto workerCoreIdAttr = builder.getI64IntegerAttr(worker_core_id);
+
                 // 1. Alloc & Copy (Host -> Scratchpad)
                 for (auto [idx, pair] : llvm::enumerate(llvm::zip(callOp.getOperands(), canonicalInputTypes)))
                 {
@@ -144,8 +151,8 @@ struct InsertExplicitDataMovementsPass
 
                     if (allocationType)
                     {
-                        auto allocOp =
-                            builder.create<multivic::AllocSPMOp>(loc, allocationType, ValueRange{}, IntegerAttr());
+                        auto allocOp = builder.create<multivic::AllocSPMOp>(loc, allocationType, ValueRange{},
+                                                                            workerCoreIdAttr, IntegerAttr());
 
                         Value scratchpad = allocOp.getMemref();
                         allocatedBuffers.push_back(scratchpad);
@@ -225,7 +232,7 @@ struct InsertExplicitDataMovementsPass
                 {
                     if (isa<MemRefType>(buffer.getType()))
                     {
-                        builder.create<multivic::DeallocSPMOp>(loc, buffer);
+                        builder.create<multivic::DeallocSPMOp>(loc, buffer, workerCoreIdAttr);
                     }
                 }
 

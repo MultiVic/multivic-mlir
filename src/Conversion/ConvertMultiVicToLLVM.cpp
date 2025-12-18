@@ -60,13 +60,11 @@ struct AllocSPMOpLowering : public ConvertOpToLLVMPattern<multivic::AllocSPMOp>
         Type indexType = typeConverter->convertType(rewriter.getIndexType());
         Type int16Type = IntegerType::get(getContext(), 16);
 
-        // TODO For now, we use core_id = 0, use core_id attribute later (needs to be annotated in earlier pass)
-        LLVM::ConstantOp zero =
-            rewriter.create<LLVM::ConstantOp>(loc, int16Type, rewriter.getIntegerAttr(int16Type, 0));
+        LLVM::ConstantOp coreId =
+            rewriter.create<LLVM::ConstantOp>(loc, int16Type, op->getAttrOfType<IntegerAttr>("worker_core_id"));
         LLVM::LLVMFuncOp allocFunc = getOrInsertFunc(op, "alloc_spm", voidPtrType, {indexType, int16Type}, rewriter);
 
-        Value allocatedPtr = rewriter.create<LLVM::CallOp>(loc, allocFunc, ValueRange{sizeValue, zero}).getResult();
-
+        Value allocatedPtr = rewriter.create<LLVM::CallOp>(loc, allocFunc, ValueRange{sizeValue, coreId}).getResult();
         // Construct LLVM MemRef Descriptor
         Type llvmDescType = typeConverter->convertType(memRefType);
         if (!llvmDescType)
@@ -114,11 +112,10 @@ struct DeallocSPMOpLowering : public ConvertOpToLLVMPattern<multivic::DeallocSPM
         // Insert or get the function symbol
         LLVM::LLVMFuncOp freeFunc = getOrInsertFunc(op, "free_spm", voidType, {voidPtrType, int16Type}, rewriter);
 
-        // TODO For now, we use core_id = 0, use core_id attribute later (needs to be annotated in earlier pass)
-        LLVM::ConstantOp zero =
-            rewriter.create<LLVM::ConstantOp>(loc, int16Type, rewriter.getIntegerAttr(int16Type, 0));
+        LLVM::ConstantOp coreId =
+            rewriter.create<LLVM::ConstantOp>(loc, int16Type, op->getAttrOfType<IntegerAttr>("worker_core_id"));
         // Call the function
-        rewriter.create<LLVM::CallOp>(loc, freeFunc, ValueRange{allocatedPtr, zero});
+        rewriter.create<LLVM::CallOp>(loc, freeFunc, ValueRange{allocatedPtr, coreId});
         // Erase the original operation
         rewriter.eraseOp(op);
 
