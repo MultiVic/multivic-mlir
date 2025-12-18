@@ -12,6 +12,15 @@ worker_cores:
         local-address: 0x80010000
         global-address: 0x20010000
         size: 65536 # 64 KiB
+    - id: 1
+      i-spm:
+        local-address: 0x80000000
+        global-address: 0x20020000
+        size: 65536   # 64 KiB
+      d-spm:
+        local-address: 0x80010000
+        global-address: 0x20030000
+        size: 65536 # 64 KiB
   
 management_core:
   main-memory:

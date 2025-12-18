@@ -42,9 +42,6 @@ void MLIRPipelines::applyMLIRPipelineWithSplit(mlir::OwningOpRef<mlir::ModuleOp>
         "func.func(tile-and-fuse-linalg{num-cores=" +
         std::to_string(hwConfig.workerCoreCount) +
         "}),"
-        //"func.func(hoist-tensor-allocations),"
-        //"func.func(mark-worker-core-computations),"
-        //"cluster-worker-ops,"
         "outline-worker-core-computations,"
         "canonicalize,"
         "one-shot-bufferize{bufferize-function-boundaries},"
