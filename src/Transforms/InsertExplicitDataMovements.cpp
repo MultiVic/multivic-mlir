@@ -189,7 +189,13 @@ struct InsertExplicitDataMovementsPass
                 // Preserve attributes from the original call operation
                 newCallOp->setAttrs(callOp->getAttrs());
 
+                // Find latest possible insertion point for wait, copy-back and dealloc
+                // Before the next call on the same worker core or before the results are used
+                // TODO
                 builder.setInsertionPointAfter(newCallOp);
+
+                // Wait for completion of the launched worker
+                builder.create<multivic::WaitWorkerOp>(loc, workerCoreIdAttr);
 
                 // 3. Copy Back (Scratchpad -> Host)
                 // In bufferization, output buffers are usually passed as args.

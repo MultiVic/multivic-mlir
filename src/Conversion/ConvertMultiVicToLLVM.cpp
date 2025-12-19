@@ -123,6 +123,33 @@ struct DeallocSPMOpLowering : public ConvertOpToLLVMPattern<multivic::DeallocSPM
     }
 };
 
+struct WaitWorkerOpLowering : public ConvertOpToLLVMPattern<multivic::WaitWorkerOp>
+{
+    using ConvertOpToLLVMPattern<multivic::WaitWorkerOp>::ConvertOpToLLVMPattern;
+
+    LogicalResult matchAndRewrite(multivic::WaitWorkerOp op, OpAdaptor adaptor,
+                                  ConversionPatternRewriter &rewriter) const override
+    {
+        Location loc = op.getLoc();
+
+        // Prepare function signature for "void wait_worker(int16_t core_id)"
+        Type voidType = LLVM::LLVMVoidType::get(getContext());
+        Type int16Type = IntegerType::get(getContext(), 16);
+
+        // Insert or get the function symbol
+        LLVM::LLVMFuncOp waitFunc = getOrInsertFunc(op, "wait_for_kernel_completion", voidType, {int16Type}, rewriter);
+
+        LLVM::ConstantOp coreId =
+            rewriter.create<LLVM::ConstantOp>(loc, int16Type, op->getAttrOfType<IntegerAttr>("worker_core_id"));
+        // Call the function
+        rewriter.create<LLVM::CallOp>(loc, waitFunc, ValueRange{coreId});
+        // Erase the original operation
+        rewriter.eraseOp(op);
+
+        return success();
+    }
+};
+
 struct ConvertMultiVicToLLVMPass : public multivic::impl::ConvertMultiVicToLLVMBase<ConvertMultiVicToLLVMPass>
 {
     using Base = multivic::impl::ConvertMultiVicToLLVMBase<ConvertMultiVicToLLVMPass>;
@@ -135,7 +162,7 @@ struct ConvertMultiVicToLLVMPass : public multivic::impl::ConvertMultiVicToLLVMB
         // Define Conversion Target
         LLVMConversionTarget target(getContext());
         target.addLegalDialect<LLVM::LLVMDialect>();
-        target.addIllegalOp<multivic::AllocSPMOp, multivic::DeallocSPMOp>();
+        target.addIllegalOp<multivic::AllocSPMOp, multivic::DeallocSPMOp, multivic::WaitWorkerOp>();
 
         // Configure lowering options, honoring the pass option for index bitwidth
         LowerToLLVMOptions options(&getContext());
@@ -145,7 +172,7 @@ struct ConvertMultiVicToLLVMPass : public multivic::impl::ConvertMultiVicToLLVMB
 
         // Populate rewrite patterns
         RewritePatternSet patterns(&getContext());
-        patterns.add<AllocSPMOpLowering, DeallocSPMOpLowering>(typeConverter);
+        patterns.add<AllocSPMOpLowering, DeallocSPMOpLowering, WaitWorkerOpLowering>(typeConverter);
 
         if (failed(applyPartialConversion(module, target, std::move(patterns))))
         {
