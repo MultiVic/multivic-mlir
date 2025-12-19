@@ -136,4 +136,15 @@ def TileAndFuseLinalg : Pass<"tile-and-fuse-linalg", "::mlir::func::FuncOp"> {
   ];
 }
 
+def BubbleUpKernelCalls : Pass<"bubble-up-kernel-calls", "::mlir::func::FuncOp"> {
+  let summary = "Bubble up kernel calls with allocation, address calculation and copy-in";
+  let description = [{
+    Bubbles up kernel calls along with their associated allocation, address calculation, and copy-in operations to the highest possible scope within the function.
+    Allows for parallel execution of kernels by ensuring that all necessary setup operations are performed before the kernel calls.
+  }];
+
+  let constructor = "::mlir::multivic::createBubbleUpKernelCallsPass()";
+}
+
+
 #endif // MULTIVIC_TRANSFORMS_PASSES_TD

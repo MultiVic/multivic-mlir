@@ -51,6 +51,7 @@ void MLIRPipelines::applyMLIRPipelineWithSplit(mlir::OwningOpRef<mlir::ModuleOp>
                                                                   // insert copies around the out params)
         "infer-kernel-access-attributes,"
         "insert-explicit-data-movements,"
+        "func.func(bubble-up-kernel-calls),"
         "canonicalize,"
         "remove-redundant-copies,"
         "assign-kernel-ids,"
@@ -186,8 +187,6 @@ void MLIRPipelines::applyMLIRPipelineManagementCore(mlir::OwningOpRef<mlir::Modu
     pipeline += "insert-gem5-profiling-hooks,"
                 "canonicalize,"
                 "reconcile-unrealized-casts";
-
-    llvm::outs() << pipeline << "\n";
 
     // Parse pipeline
     if (mlir::failed(mlir::parsePassPipeline(pipeline, pm)))

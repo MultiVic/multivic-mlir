@@ -21,6 +21,7 @@ std::unique_ptr<Pass> createTileAndFuseLinalgPass();
 std::unique_ptr<Pass> createGenerateKernelWrappersPass();
 std::unique_ptr<Pass> createLowerWorkerCallsToLaunchCommandsPass();
 
+std::unique_ptr<Pass> createBubbleUpKernelCallsPass();
 std::unique_ptr<Pass> createRemoveRedundantCopiesPass();
 std::unique_ptr<Pass> createHoistTensorAllocationsPass();
 
