@@ -71,9 +71,8 @@ def GenerateKernelWrappers : Pass<"generate-kernel-wrappers", "::mlir::ModuleOp"
   let dependentDialects = ["::mlir::LLVM::LLVMDialect"];
   
   let options = [
-    Option<"indexBitwidth", "index-bitwidth", "unsigned", "64", "Bitwidth for lowering index type (pointer arithmetic)">,
-    Option<"workerAddressOffset", "worker-address-offset", "int", "-0x60000000", "Address offset (LOCAL_SPM_BASE - GLOBAL_SPM_BASE) for worker core scratchpad memory">,
-  ];
+    Option<"indexBitwidth", "index-bitwidth", "unsigned", "64", "Bitwidth for lowering index type (pointer arithmetic)">
+    ];
 }
 
 def LowerWorkerCallsToLaunchCommands : Pass<"lower-worker-calls-to-launch-commands", "::mlir::ModuleOp"> {
@@ -85,6 +84,12 @@ def LowerWorkerCallsToLaunchCommands : Pass<"lower-worker-calls-to-launch-comman
 
   let constructor = "::mlir::multivic::createLowerWorkerCallsToLaunchCommandsPass()";
   let dependentDialects = ["::mlir::LLVM::LLVMDialect"];
+
+  let options = [
+    Option<"indexBitwidth", "index-bitwidth", "unsigned", "64", "Bitwidth for lowering index type (pointer arithmetic)">,
+    ListOption<"dSPMLocalAddresses", "dspm-local-addresses", "unsigned", "Local addresses of the worker core D-SPMs to be used for address remapping during lowering.">,
+    ListOption<"dSPMGlobalAddresses", "dspm-global-addresses", "unsigned", "Global addresses of the worker core D-SPMs to be used for address remapping during lowering.">,
+    ];
 }
 
 def RemoveRedundantCopies : Pass<"remove-redundant-copies", "::mlir::ModuleOp"> {
@@ -108,5 +113,27 @@ def InsertGem5ProfilingHooks : Pass<"insert-gem5-profiling-hooks", "::mlir::Modu
   let dependentDialects = ["::mlir::LLVM::LLVMDialect"];
 }
 
+def HoistTensorAllocations : Pass<"hoist-tensor-allocations", "::mlir::func::FuncOp"> {
+  let summary = "Hoist tensor.empty to the start of the block (static shape) or definition of parameters (dynamic shapes).";
+  let description = [{
+    Hoists tensor allocations tensor.empty to the start of the block for static shapes, or to the definition of shape parameters for dynamic shapes.
+  }];
+
+  let constructor = "::mlir::multivic::createHoistTensorAllocationsPass()";
+  let dependentDialects = ["::mlir::tensor::TensorDialect"];
+}
+
+def TileAndFuseLinalg : Pass<"tile-and-fuse-linalg", "::mlir::func::FuncOp"> {
+  let summary = "Tile and greedy fuse linalg ops and assign core ids to tiles.";
+  let description = [{
+    Tiles and greedily fuses linalg operations, then assigns core IDs to the tiles for distribution across multiple cores.
+  }];
+  let constructor = "::mlir::multivic::createTileAndFuseLinalgPass()";
+  let dependentDialects = ["::mlir::linalg::LinalgDialect"];
+
+  let options = [
+    Option<"numCores", "num-cores", "unsigned", "2", "Number of cores to distribute computations to">,
+  ];
+}
 
 #endif // MULTIVIC_TRANSFORMS_PASSES_TD

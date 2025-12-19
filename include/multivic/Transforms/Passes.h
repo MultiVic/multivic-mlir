@@ -17,10 +17,12 @@ std::unique_ptr<Pass> createInsertExplicitDataMovementsPass();
 std::unique_ptr<Pass> createSplitModulePass();
 
 std::unique_ptr<Pass> createAssignKernelIDsPass();
+std::unique_ptr<Pass> createTileAndFuseLinalgPass();
 std::unique_ptr<Pass> createGenerateKernelWrappersPass();
 std::unique_ptr<Pass> createLowerWorkerCallsToLaunchCommandsPass();
 
 std::unique_ptr<Pass> createRemoveRedundantCopiesPass();
+std::unique_ptr<Pass> createHoistTensorAllocationsPass();
 
 std::unique_ptr<Pass> createInsertGem5ProfilingHooksPass();
 

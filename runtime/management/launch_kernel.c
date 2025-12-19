@@ -2,10 +2,19 @@
 #include "command_interface.h"
 #include "memcopy.h"
 
-static CommandInterface *CMD_IFACE = (CommandInterface *)CMD_IFACE_ADDR_GLOBAL;
+#ifndef CMD_IFACE_ADDR_GLOBAL
+#error "CMD_IFACE_ADDR_GLOBAL not defined! Check Makefile."
+#endif
 
-void launch_kernel(uint32_t kernel_id, void *args_ptr, size_t args_size)
+#ifndef CMD_IFACE_OFFSET
+#error "CMD_IFACE_OFFSET not defined! Check Makefile."
+#endif
+
+void launch_kernel(uint32_t kernel_id, void *args_ptr, size_t args_size, uint16_t core_id)
 {
+    CommandInterface *CMD_IFACE =
+        (CommandInterface *)((uint32_t)CMD_IFACE_ADDR_GLOBAL + core_id * (uint32_t)CMD_IFACE_OFFSET);
+
     if (args_size > sizeof(CMD_IFACE->args_buffer))
     {
         // Error: Arguments too large for mailbox

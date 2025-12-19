@@ -2,6 +2,7 @@
 #include "llvm/Support/YAMLTraits.h"
 #include <stdint.h>
 #include <string>
+#include <vector>
 
 namespace multivic
 {
@@ -10,14 +11,14 @@ struct HardwareConfig
 {
     // Worker cores configuration
     uint32_t workerCoreCount;
-    uint64_t workerISpmLocalAddress;
-    uint64_t workerISpmGlobalAddress;
-    uint64_t workerISpmSize;
-    uint64_t workerDSpmLocalAddress;
-    uint64_t workerDSpmGlobalAddress;
-    uint64_t workerDSpmSize;
-    uint64_t workerStackSize;
-    uint32_t workerVregLength;
+    std::vector<uint64_t> workerISpmLocalAddresses;
+    std::vector<uint64_t> workerISpmGlobalAddresses;
+    std::vector<uint64_t> workerISpmSizes;
+    std::vector<uint64_t> workerDSpmLocalAddresses;
+    std::vector<uint64_t> workerDSpmGlobalAddresses;
+    std::vector<uint64_t> workerDSpmSizes;
+    std::vector<uint64_t> workerStackSizes;
+    std::vector<uint32_t> workerVregLengths;
 
     // Management core configuration
     uint64_t managementMainMemoryAddress;
@@ -25,9 +26,9 @@ struct HardwareConfig
     uint64_t managementStackSize;
 
     HardwareConfig()
-        : workerCoreCount(0), workerISpmLocalAddress(0), workerISpmGlobalAddress(0), workerISpmSize(0),
-          workerDSpmLocalAddress(0), workerDSpmGlobalAddress(0), workerDSpmSize(0), workerStackSize(0),
-          workerVregLength(0), managementMainMemoryAddress(0), managementMainMemorySize(0), managementStackSize(0)
+        : workerCoreCount(0), workerISpmLocalAddresses(), workerISpmGlobalAddresses(), workerISpmSizes(),
+          workerDSpmLocalAddresses(), workerDSpmGlobalAddresses(), workerDSpmSizes(), workerStackSizes(),
+          workerVregLengths(), managementMainMemoryAddress(0), managementMainMemorySize(0), managementStackSize(0)
     {
     }
 
@@ -63,16 +64,32 @@ struct MainMemoryConfig
     }
 };
 
-struct WorkerCoreConfig
+// New helper structs for the updated YAML layout
+struct WorkerCoreDefaults
 {
-    uint32_t count;
+    uint64_t stackSize;
+    uint32_t vregLength;
+    WorkerCoreDefaults() : stackSize(0), vregLength(0)
+    {
+    }
+};
+
+struct WorkerCoreEntry
+{
+    uint32_t id;
     SpmConfig iSpm;
     SpmConfig dSpm;
     uint64_t stackSize;
     uint32_t vregLength;
-    WorkerCoreConfig() : count(0), stackSize(0), vregLength(0)
+    WorkerCoreEntry() : id(0), stackSize(0), vregLength(0)
     {
     }
+};
+
+struct WorkerCoresConfig
+{
+    WorkerCoreDefaults defaults;
+    std::vector<WorkerCoreEntry> cores;
 };
 
 struct ManagementCoreConfig
@@ -103,15 +120,47 @@ template <> struct MappingTraits<MainMemoryConfig>
     }
 };
 
-template <> struct MappingTraits<WorkerCoreConfig>
+template <> struct MappingTraits<WorkerCoreDefaults>
 {
-    static void mapping(IO &io, WorkerCoreConfig &config)
+    static void mapping(IO &io, WorkerCoreDefaults &defaults)
     {
-        io.mapRequired("count", config.count);
-        io.mapRequired("i-spm", config.iSpm);
-        io.mapRequired("d-spm", config.dSpm);
-        io.mapRequired("stack-size", config.stackSize);
-        io.mapRequired("vreg-length", config.vregLength);
+        io.mapRequired("stack-size", defaults.stackSize);
+        io.mapRequired("vreg-length", defaults.vregLength);
+    }
+};
+
+template <> struct MappingTraits<WorkerCoreEntry>
+{
+    static void mapping(IO &io, WorkerCoreEntry &entry)
+    {
+        io.mapRequired("id", entry.id);
+        io.mapRequired("i-spm", entry.iSpm);
+        io.mapRequired("d-spm", entry.dSpm);
+        io.mapOptional("stack-size", entry.stackSize);
+        io.mapOptional("vreg-length", entry.vregLength);
+    }
+};
+
+template <> struct MappingTraits<WorkerCoresConfig>
+{
+    static void mapping(IO &io, WorkerCoresConfig &config)
+    {
+        io.mapRequired("defaults", config.defaults);
+        io.mapRequired("cores", config.cores);
+    }
+};
+
+template <> struct SequenceTraits<std::vector<WorkerCoreEntry>>
+{
+    static size_t size(IO &io, std::vector<WorkerCoreEntry> &seq)
+    {
+        return seq.size();
+    }
+    static WorkerCoreEntry &element(IO &io, std::vector<WorkerCoreEntry> &seq, size_t index)
+    {
+        if (index >= seq.size())
+            seq.resize(index + 1);
+        return seq[index];
     }
 };
 
@@ -128,23 +177,37 @@ template <> struct MappingTraits<multivic::HardwareConfig>
 {
     static void mapping(IO &io, multivic::HardwareConfig &config)
     {
-        // Use temporary structs to parse nested YAML, then flatten
-        WorkerCoreConfig workerCores;
+        WorkerCoresConfig workerCores;
         ManagementCoreConfig managementCore;
 
         io.mapRequired("worker_cores", workerCores);
         io.mapRequired("management_core", managementCore);
 
-        // Flatten into the flat structure
-        config.workerCoreCount = workerCores.count;
-        config.workerISpmLocalAddress = workerCores.iSpm.localAddress;
-        config.workerISpmGlobalAddress = workerCores.iSpm.globalAddress;
-        config.workerISpmSize = workerCores.iSpm.size;
-        config.workerDSpmLocalAddress = workerCores.dSpm.localAddress;
-        config.workerDSpmGlobalAddress = workerCores.dSpm.globalAddress;
-        config.workerDSpmSize = workerCores.dSpm.size;
-        config.workerStackSize = workerCores.stackSize;
-        config.workerVregLength = workerCores.vregLength;
+        config.workerCoreCount = static_cast<uint32_t>(workerCores.cores.size());
+        config.workerISpmLocalAddresses.clear();
+        config.workerISpmGlobalAddresses.clear();
+        config.workerISpmSizes.clear();
+        config.workerDSpmLocalAddresses.clear();
+        config.workerDSpmGlobalAddresses.clear();
+        config.workerDSpmSizes.clear();
+        config.workerStackSizes.clear();
+        config.workerVregLengths.clear();
+
+        for (const auto &core : workerCores.cores)
+        {
+            config.workerISpmLocalAddresses.push_back(core.iSpm.localAddress);
+            config.workerISpmGlobalAddresses.push_back(core.iSpm.globalAddress);
+            config.workerISpmSizes.push_back(core.iSpm.size);
+            config.workerDSpmLocalAddresses.push_back(core.dSpm.localAddress);
+            config.workerDSpmGlobalAddresses.push_back(core.dSpm.globalAddress);
+            config.workerDSpmSizes.push_back(core.dSpm.size);
+
+            uint64_t stackSize = core.stackSize ? core.stackSize : workerCores.defaults.stackSize;
+            uint32_t vregLength = core.vregLength ? core.vregLength : workerCores.defaults.vregLength;
+            config.workerStackSizes.push_back(stackSize);
+            config.workerVregLengths.push_back(vregLength);
+        }
+
         config.managementMainMemoryAddress = managementCore.mainMemory.address;
         config.managementMainMemorySize = managementCore.mainMemory.size;
         config.managementStackSize = managementCore.stackSize;

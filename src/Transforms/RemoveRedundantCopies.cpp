@@ -118,6 +118,7 @@ struct ForwardCopyPattern : public OpRewritePattern<memref::CopyOp>
         if (copyInOp.getSource().getType() != finalDest.getType())
         {
             // Types do not match, need to insert a cast
+            rewriter.setInsertionPoint(copyInOp);
             newTarget = rewriter.create<memref::CastOp>(copyOutOp.getLoc(), intermediate.getType(), finalDest);
         }
 

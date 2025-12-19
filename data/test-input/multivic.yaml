@@ -1,15 +1,27 @@
 worker_cores:
-  count: 1
-  i-spm:
-    local-address: 0x80000000
-    global-address: 0x20000000
-    size: 65536   # 64 KiB
-  d-spm:
-    local-address: 0x80010000
-    global-address: 0x20010000
-    size: 65536 # 64 KiB
-  stack-size: 16384 # 16 KiB
-  vreg-length: 512
+  defaults:
+    stack-size: 16384 # 16 KiB
+    vreg-length: 512
+  cores:
+    - id: 0
+      i-spm:
+        local-address: 0x80000000
+        global-address: 0x20000000
+        size: 65536   # 64 KiB
+      d-spm:
+        local-address: 0x80010000
+        global-address: 0x20010000
+        size: 65536 # 64 KiB
+    - id: 1
+      i-spm:
+        local-address: 0x80000000
+        global-address: 0x20020000
+        size: 65536   # 64 KiB
+      d-spm:
+        local-address: 0x80010000
+        global-address: 0x20030000
+        size: 65536 # 64 KiB
+  
 management_core:
   main-memory:
     address: 0x80000000

@@ -1,6 +1,7 @@
 #pragma once
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
 
 #define ALIGN_UP(x, align) (((x) + ((align) - 1)) & ~((align) - 1))
 
@@ -12,6 +13,6 @@ typedef struct SPMManagementLLNode
     struct SPMManagementLLNode *next; // Pointer to the next node in the linked list
 } SPMManagementLLNode;
 
-void init_spm();
-void *alloc_spm(size_t size_bytes);
-void free_spm(void *ptr);
+void init_spm(uint16_t core_id);
+void *alloc_spm(size_t size_bytes, uint16_t core_id);
+void free_spm(void *ptr, uint16_t core_id);

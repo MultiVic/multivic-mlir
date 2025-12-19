@@ -45,10 +45,103 @@ struct OutlineWorkerCoreComputationsPass
     using Base = multivic::impl::OutlineWorkerCoreComputationsBase<OutlineWorkerCoreComputationsPass>;
     using Base::Base;
 
-    // Helper to check if an op should be cloned (constant) or passed as arg
-    bool isCloneable(Operation *op)
+    // Cache of generated kernels to allow reuse
+    SmallVector<func::FuncOp> generatedKernels;
+
+    // Ops that can be skipped over while grouping (constants, empty, etc)
+    // but might be cloned later if they are dependencies.
+    bool isGlueOp(Operation *op)
     {
-        return op && (isa<arith::ConstantOp>(op) || isa<tensor::EmptyOp>(op) || isa<tensor::SplatOp>(op));
+        return op && (isa<arith::ConstantOp>(op) || isa<tensor::SplatOp>(op));
+    }
+
+    // Helper: converts static types to dynamic types (e.g., tensor<32xf32> -> tensor<?xf32>)
+    Type makeDynamic(Type type)
+    {
+        if (auto tensorTy = dyn_cast<RankedTensorType>(type))
+        {
+            return RankedTensorType::get(SmallVector<int64_t>(tensorTy.getRank(), ShapedType::kDynamic),
+                                         tensorTy.getElementType(), tensorTy.getEncoding());
+        }
+        return type;
+    }
+
+    // --- Deduplication helpers ---
+    bool areAttributesEquivalent(DictionaryAttr a, DictionaryAttr b)
+    {
+        // Ignore attriburtes that dont affect logic, like multivic.worker_core_id
+        auto shouldIgnore = [](StringRef name) {
+            return name == "multivic.worker_core_id" || name == "multivic.target";
+        };
+
+        for (auto namedAttr : a)
+        {
+            if (shouldIgnore(namedAttr.getName()))
+                continue;
+            if (!b.contains(namedAttr.getName()))
+                return false;
+        }
+
+        for (auto namedAttr : b)
+        {
+            if (shouldIgnore(namedAttr.getName()))
+                continue;
+            if (!a.contains(namedAttr.getName()))
+                return false;
+        }
+        return true;
+    }
+
+    // Checks if a set of ops is equivalent to an existing function
+    bool isStructurallyEquivalent(func::FuncOp existingFunc, const llvm::SetVector<Operation *> &candidateOps,
+                                  TypeRange inputTypes, TypeRange outputTypes)
+    {
+        // Check the signature
+        FunctionType fnType = existingFunc.getFunctionType();
+        if (TypeRange(fnType.getInputs()) != inputTypes)
+            return false;
+        if (TypeRange(fnType.getResults()) != outputTypes)
+            return false;
+
+        // Check the body
+        Block &existingBlock = existingFunc.front();
+        auto &existingOps = existingBlock.getOperations();
+
+        auto itExisting = existingOps.begin();
+        auto itCandidate = candidateOps.begin();
+
+        while (itCandidate != candidateOps.end())
+        {
+            Operation *candOp = *itCandidate;
+
+            while (itExisting != existingOps.end() && itExisting->getName() != candOp->getName())
+            {
+                ++itExisting;
+            }
+
+            if (itExisting == existingOps.end())
+                return false; // Op not found
+
+            Operation *existOp = &*itExisting;
+
+            // Attribute check
+            if (!areAttributesEquivalent(candOp->getAttrDictionary(), existOp->getAttrDictionary()))
+                return false;
+
+            // Note: Candidate has static types, Existing has dynamic types (already converted)
+            if (candOp->getNumResults() != existOp->getNumResults())
+                return false;
+            for (auto [resCand, resExist] : llvm::zip(candOp->getResults(), existOp->getResults()))
+            {
+                if (makeDynamic(resCand.getType()) != resExist.getType())
+                    return false;
+            }
+
+            ++itExisting;
+            ++itCandidate;
+        }
+
+        return true;
     }
 
     void runOnOperation() override
@@ -56,6 +149,7 @@ struct OutlineWorkerCoreComputationsPass
         ModuleOp module = getOperation();
         MLIRContext *context = &getContext();
         SymbolTable symbolTable(module);
+        generatedKernels.clear();
         int kernelCounter = 0;
 
         module.walk([&](func::FuncOp hostFunc) {
@@ -71,68 +165,72 @@ struct OutlineWorkerCoreComputationsPass
                     auto &op = *it;
 
                     // Check if this op is the start of a cluster
-                    // Check if operation has an assigned cluster_id
-                    if (!op.hasAttr("multivic.cluster_id"))
+                    // Check if operation has an assigned worker_core_id
+                    IntegerAttr startCoreId;
+                    if (op.hasAttr("multivic.worker_core_id"))
+                    {
+                        startCoreId = op.getAttrOfType<IntegerAttr>("multivic.worker_core_id");
+                    }
+                    else
                     {
                         ++it;
                         continue;
                     }
 
-                    int currentClusterId = op.getAttrOfType<IntegerAttr>("multivic.cluster_id").getInt();
-
                     // Found the start of a cluster, now gather all ops in this cluster
-                    llvm::SetVector<Operation *> clusterOps;
+                    llvm::SetVector<Operation *> kernelOps;
 
                     while (it != block.end())
                     {
-                        if (auto attr = it->getAttrOfType<IntegerAttr>("multivic.cluster_id"))
+                        // Skip glue ops in terms of adding to kernelOps immediately
+                        // Usually glue ops don't have worker_core_id, but are captured as dependencies later.
+                        if (isGlueOp(&(*it)))
                         {
-                            if (attr.getInt() == currentClusterId)
+                            ++it;
+                            continue;
+                        }
+
+                        // Check Core ID match
+                        if (auto attr = it->getAttrOfType<IntegerAttr>("multivic.worker_core_id"))
+                        {
+                            if (attr == startCoreId)
                             {
-                                clusterOps.insert(&(*it));
+                                kernelOps.insert(&(*it));
                                 ++it;
                                 continue;
                             }
                         }
 
-                        // Check if it is a "Glue" op that we should skip over.
-                        if (isCloneable(&(*it)))
-                        {
-                            // It's a constant/empty op sitting between kernel ops.
-                            // We leave it in the host block (don't add to clusterOps).
-                            // But we continue the loop to find the rest of the cluster.
-                            ++it;
-                            continue;
-                        }
-
-                        break; // End of cluster (id changed or no id)
+                        break;
                     }
 
                     // it points to the first op after the cluster
-                    // Outline the clusterOps into a new function and then continue the loop
+                    // Outline the kernelOps into a new function and then continue the loop
 
-                    outlineCluster(clusterOps, hostFunc, symbolTable, kernelCounter++);
+                    outlineOps(kernelOps, hostFunc, symbolTable, kernelCounter++);
                 }
             }
         });
     }
 
-    void outlineCluster(const llvm::SetVector<Operation *> &clusterOps, func::FuncOp hostFunc, SymbolTable &symbolTable,
-                        int kernelId)
+    void outlineOps(const llvm::SetVector<Operation *> &ops, func::FuncOp hostFunc, SymbolTable &symbolTable,
+                    int kernelId)
     {
-        if (clusterOps.empty())
+        if (ops.empty())
             return;
 
-        Operation *firstOp = clusterOps.front();
+        Operation *firstOp = ops.front();
         Location loc = firstOp->getLoc();
         OpBuilder hostBuilder(firstOp);
+
+        IntegerAttr coreIdAttr = firstOp->getAttrOfType<IntegerAttr>("multivic.worker_core_id");
 
         // --- Analysis Phase ---
         llvm::SetVector<Value> inputs;
         llvm::SetVector<Value> outputs;
         llvm::SetVector<Operation *> constantsToClone;
 
-        for (Operation *op : clusterOps)
+        for (Operation *op : ops)
         {
             // Identify inputs
             op->walk([&](Operation *nestedOp) {
@@ -142,13 +240,13 @@ struct OutlineWorkerCoreComputationsPass
 
                     if (defOp)
                     {
-                        if (clusterOps.count(defOp))
+                        if (ops.count(defOp))
                             continue; // Defined inside cluster
 
                         // Is defined inside the region of the current op
                         // (e.g. result of an op inside a linalg.generic block)
                         // Note: 'op' is the top-level root of this walk.
-                        else if (op->isAncestor(defOp))
+                        if (op->isAncestor(defOp))
                             continue; // Defined inside cluster region
                     }
                     else
@@ -162,7 +260,7 @@ struct OutlineWorkerCoreComputationsPass
                     }
 
                     // If not internal, it is a dependency we must capture
-                    if (isCloneable(defOp))
+                    if (isGlueOp(defOp))
                     {
                         constantsToClone.insert(defOp);
                     }
@@ -179,7 +277,7 @@ struct OutlineWorkerCoreComputationsPass
                 for (Operation *user : result.getUsers())
                 {
                     // If a user is NOT in the cluster, this result is a Live-Out
-                    if (!clusterOps.count(user))
+                    if (!ops.count(user))
                     {
                         outputs.insert(result);
                         break; // One external user is enough
@@ -190,76 +288,136 @@ struct OutlineWorkerCoreComputationsPass
 
         // --- Creation Phase ---
 
-        // Prepare Types
+        // Prepare Dynamic Signatures
         SmallVector<Type> inputTypes;
         for (Value v : inputs)
         {
-            inputTypes.push_back(v.getType());
+            inputTypes.push_back(makeDynamic(v.getType()));
         }
 
         SmallVector<Type> outputTypes;
         for (Value v : outputs)
         {
-            outputTypes.push_back(v.getType());
+            outputTypes.push_back(makeDynamic(v.getType()));
         }
 
-        // Create function
-        std::string name = (hostFunc.getName() + "_worker_kernel_" + std::to_string(kernelId)).str();
-        auto funcType = hostBuilder.getFunctionType(inputTypes, outputTypes);
-
-        OpBuilder moduleBuilder(hostFunc);
-        auto kernelFunc = moduleBuilder.create<func::FuncOp>(loc, name, funcType);
-        kernelFunc->setAttr("multivic.worker_kernel", hostBuilder.getUnitAttr());
-        kernelFunc->setAttr("llvm.bareptr", hostBuilder.getUnitAttr());
-        kernelFunc.setPrivate();
-        symbolTable.insert(kernelFunc);
-
-        // Implementation phase
-        Block *entryBlock = kernelFunc.addEntryBlock();
-        OpBuilder kernelBuilder = OpBuilder::atBlockEnd(entryBlock);
-        IRMapping mapper;
-
-        // Map inputs to block args
-        int argIdx = 0;
-        for (Value v : inputs)
+        // Check for existing equivalent kernel
+        func::FuncOp kernelFunc = nullptr;
+        for (auto existing : generatedKernels)
         {
-            mapper.map(v, entryBlock->getArgument(argIdx++));
+            if (isStructurallyEquivalent(existing, ops, inputTypes, outputTypes))
+            {
+                kernelFunc = existing;
+                break;
+            }
         }
 
-        // Clone constants
-        for (Operation *cOp : constantsToClone)
+        // Create function (if not reused)
+        if (!kernelFunc)
         {
-            Operation *cloned = kernelBuilder.clone(*cOp);
-            mapper.map(cOp->getResult(0), cloned->getResult(0));
-        }
+            std::string name = (hostFunc.getName() + "_worker_kernel_" + std::to_string(kernelId)).str();
+            auto funcType = hostBuilder.getFunctionType(inputTypes, outputTypes);
 
-        // Clone cluster operations
-        for (Operation *op : clusterOps)
-        {
-            kernelBuilder.clone(*op, mapper);
-        }
+            OpBuilder moduleBuilder(hostFunc);
+            kernelFunc = moduleBuilder.create<func::FuncOp>(loc, name, funcType);
+            kernelFunc->setAttr("multivic.worker_kernel", hostBuilder.getUnitAttr());
+            // kernelFunc->setAttr("llvm.bareptr", hostBuilder.getUnitAttr());
+            kernelFunc.setPrivate();
+            symbolTable.insert(kernelFunc);
 
-        // Create return
-        SmallVector<Value> returns;
-        for (Value out : outputs)
-        {
-            returns.push_back(mapper.lookup(out));
+            // Implementation phase
+            Block *entryBlock = kernelFunc.addEntryBlock();
+            OpBuilder kernelBuilder = OpBuilder::atBlockEnd(entryBlock);
+            IRMapping mapper;
+
+            // Map inputs to block args
+            int argIdx = 0;
+            for (Value v : inputs)
+            {
+                mapper.map(v, entryBlock->getArgument(argIdx++));
+            }
+
+            // Clone constants
+            for (Operation *cOp : constantsToClone)
+            {
+                Operation *cloned = kernelBuilder.clone(*cOp);
+                mapper.map(cOp->getResult(0), cloned->getResult(0));
+            }
+
+            // Clone operations
+            for (Operation *op : ops)
+            {
+                Operation *cloned = kernelBuilder.clone(*op, mapper);
+
+                // Remove Core ID from generic kernel body
+                cloned->removeAttr("multivic.worker_core_id");
+
+                // Dynamic Results
+                for (Value result : cloned->getResults())
+                {
+                    if (auto tensorType = dyn_cast<RankedTensorType>(result.getType()))
+                    {
+                        result.setType(makeDynamic(tensorType));
+                    }
+                }
+            }
+
+            // Create return
+            SmallVector<Value> returns;
+            for (Value out : outputs)
+            {
+                returns.push_back(mapper.lookup(out));
+            }
+            kernelBuilder.create<func::ReturnOp>(loc, returns);
+
+            generatedKernels.push_back(kernelFunc);
         }
-        kernelBuilder.create<func::ReturnOp>(loc, returns);
 
         // --- Call generation phase ---
-        auto callOp = hostBuilder.create<func::CallOp>(loc, kernelFunc, inputs.getArrayRef());
-
-        // Replace uses
-        auto outputIt = outputs.begin();
-        for (Value newResult : callOp.getResults())
+        // Cast static host inputs to dynamic kernel inputs
+        SmallVector<Value> castedInputs;
+        for (auto [input, targetType] : llvm::zip(inputs, inputTypes))
         {
-            Value oldResult = *outputIt++;
-            oldResult.replaceAllUsesWith(newResult);
+            if (input.getType() != targetType)
+            {
+                Value cast = hostBuilder.create<tensor::CastOp>(loc, targetType, input);
+                castedInputs.push_back(cast);
+            }
+            else
+            {
+                castedInputs.push_back(input);
+            }
+        }
+
+        auto callOp = hostBuilder.create<func::CallOp>(loc, kernelFunc, castedInputs);
+
+        // Attach worker_core_id to call
+        if (coreIdAttr)
+        {
+            callOp->setAttr("multivic.worker_core_id", coreIdAttr);
+        }
+
+        // Cast dynamic outputs to static shapes
+        auto outputIt = outputs.begin();
+        for (Value dynResult : callOp.getResults())
+        {
+            Value originalResults = *outputIt++;
+
+            if (dynResult.getType() != originalResults.getType())
+            {
+                Value castBack = hostBuilder.create<tensor::CastOp>(loc, originalResults.getType(), dynResult);
+                // Replace all uses of the original result with the casted value
+                originalResults.replaceAllUsesWith(castBack);
+            }
+            else
+            {
+                // Types match, just replace uses directly
+                originalResults.replaceAllUsesWith(dynResult);
+            }
         }
 
         // Erase original ops (in reverse order to avoid use-def issues)
-        auto reversedOps = llvm::reverse(clusterOps);
+        auto reversedOps = llvm::reverse(ops);
         for (Operation *op : reversedOps)
         {
             op->erase();
