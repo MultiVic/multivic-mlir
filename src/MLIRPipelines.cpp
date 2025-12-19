@@ -112,8 +112,6 @@ void MLIRPipelines::applyMLIRPipelineWorkerCores(mlir::OwningOpRef<mlir::ModuleO
             nullptr, [](mlir::Pass *pass, mlir::Operation *op) { return true; }, true, true, false, irSubdir);
     }
 
-    int64_t workerAddressOffset = hwConfig.workerDSpmGlobalAddresses[0] - hwConfig.workerDSpmLocalAddresses[0];
-
     // Define pipeline passes with strings (mlir-opt Syntax)
     std::string pipeline =
         "func.func(buffer-hoisting),"
