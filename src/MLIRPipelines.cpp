@@ -126,14 +126,10 @@ void MLIRPipelines::applyMLIRPipelineWorkerCores(mlir::OwningOpRef<mlir::ModuleO
         "convert-math-to-llvm,"
         "convert-cf-to-llvm{index-bitwidth=32},"
         "finalize-memref-to-llvm{index-bitwidth=32},"
-        "convert-func-to-llvm{index-bitwidth=32},";
-
-    pipeline +=
-        "generate-kernel-wrappers{index-bitwidth=32 worker-address-offset=" + std::to_string(workerAddressOffset) +
-        "},";
-
-    pipeline += "canonicalize,"
-                "reconcile-unrealized-casts";
+        "convert-func-to-llvm{index-bitwidth=32},"
+        "generate-kernel-wrappers{index-bitwidth=32},"
+        "canonicalize,"
+        "reconcile-unrealized-casts";
 
     // Parse pipeline
     if (mlir::failed(mlir::parsePassPipeline(pipeline, pm)))
@@ -163,6 +159,19 @@ void MLIRPipelines::applyMLIRPipelineManagementCore(mlir::OwningOpRef<mlir::Modu
             nullptr, [](mlir::Pass *pass, mlir::Operation *op) { return true; }, true, true, false, irSubdir);
     }
 
+    std::string addrString = "";
+    std::string localAddrString = " dspm-local-addresses=";
+    std::string globalAddrString = " dspm-global-addresses=";
+    for (size_t i = 0; i < hwConfig.workerCoreCount; ++i)
+    {
+        localAddrString += ((i == 0) ? "" : ",") + std::to_string(hwConfig.workerDSpmLocalAddresses[i]);
+        globalAddrString += ((i == 0) ? "" : ",") + std::to_string(hwConfig.workerDSpmGlobalAddresses[i]);
+    }
+    if (hwConfig.workerCoreCount > 0)
+    {
+        addrString = localAddrString + globalAddrString;
+    }
+
     // Define pipeline passes with strings (mlir-opt Syntax)
     std::string pipeline = "func.func(convert-linalg-to-affine-loops),"
                            "lower-affine,"
@@ -172,11 +181,16 @@ void MLIRPipelines::applyMLIRPipelineManagementCore(mlir::OwningOpRef<mlir::Modu
                            "convert-cf-to-llvm{index-bitwidth=32},"
                            "convert-multivic-to-llvm{index-bitwidth=32},"
                            "finalize-memref-to-llvm{index-bitwidth=32},"
-                           "convert-func-to-llvm{index-bitwidth=32},"
-                           "lower-worker-calls-to-launch-commands,"
-                           "insert-gem5-profiling-hooks,"
-                           "canonicalize,"
-                           "reconcile-unrealized-casts";
+                           "convert-func-to-llvm{index-bitwidth=32},";
+
+    pipeline += "lower-worker-calls-to-launch-commands{index-bitwidth=32" + addrString + "},";
+
+    pipeline += "insert-gem5-profiling-hooks,"
+                "canonicalize,"
+                "reconcile-unrealized-casts";
+
+    llvm::outs() << pipeline << "\n";
+
     // Parse pipeline
     if (mlir::failed(mlir::parsePassPipeline(pipeline, pm)))
     {

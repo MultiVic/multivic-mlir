@@ -71,9 +71,8 @@ def GenerateKernelWrappers : Pass<"generate-kernel-wrappers", "::mlir::ModuleOp"
   let dependentDialects = ["::mlir::LLVM::LLVMDialect"];
   
   let options = [
-    Option<"indexBitwidth", "index-bitwidth", "unsigned", "64", "Bitwidth for lowering index type (pointer arithmetic)">,
-    Option<"workerAddressOffset", "worker-address-offset", "int", "-0x60000000", "Address offset (LOCAL_SPM_BASE - GLOBAL_SPM_BASE) for worker core scratchpad memory">,
-  ];
+    Option<"indexBitwidth", "index-bitwidth", "unsigned", "64", "Bitwidth for lowering index type (pointer arithmetic)">
+    ];
 }
 
 def LowerWorkerCallsToLaunchCommands : Pass<"lower-worker-calls-to-launch-commands", "::mlir::ModuleOp"> {
@@ -85,6 +84,12 @@ def LowerWorkerCallsToLaunchCommands : Pass<"lower-worker-calls-to-launch-comman
 
   let constructor = "::mlir::multivic::createLowerWorkerCallsToLaunchCommandsPass()";
   let dependentDialects = ["::mlir::LLVM::LLVMDialect"];
+
+  let options = [
+    Option<"indexBitwidth", "index-bitwidth", "unsigned", "64", "Bitwidth for lowering index type (pointer arithmetic)">,
+    ListOption<"dSPMLocalAddresses", "dspm-local-addresses", "unsigned", "Local addresses of the worker core D-SPMs to be used for address remapping during lowering.">,
+    ListOption<"dSPMGlobalAddresses", "dspm-global-addresses", "unsigned", "Global addresses of the worker core D-SPMs to be used for address remapping during lowering.">,
+    ];
 }
 
 def RemoveRedundantCopies : Pass<"remove-redundant-copies", "::mlir::ModuleOp"> {

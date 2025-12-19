@@ -78,9 +78,6 @@ struct GenerateKernelWrappersPass : public multivic::impl::GenerateKernelWrapper
 
             Value structPtr = packedArgsVoidPtr;
 
-            // Address of D-SPM in different address spaces. Used for adress remapping
-            const int32_t offset = this->workerAddressOffset;
-
             // Unpack arguments
             SmallVector<Value> unpackedArgs;
             for (size_t i = 0; i < argTypes.size(); ++i)
@@ -90,19 +87,6 @@ struct GenerateKernelWrappersPass : public multivic::impl::GenerateKernelWrapper
 
                 // Load the value
                 Value argValue = builder.create<LLVM::LoadOp>(funcOp.getLoc(), argTypes[i], fieldPtr);
-
-                // Address translation global address space -> worker local address space
-                if (isa<LLVM::LLVMPointerType>(argTypes[i]))
-                {
-                    // Cast to integer
-                    Value intPtrValue = builder.create<LLVM::PtrToIntOp>(funcOp.getLoc(), addressIntType, argValue);
-                    // Subtract offset
-                    Value offsetValue = builder.create<LLVM::ConstantOp>(
-                        funcOp.getLoc(), addressIntType, builder.getIntegerAttr(addressIntType, offset));
-                    Value localIntPtrValue = builder.create<LLVM::SubOp>(funcOp.getLoc(), intPtrValue, offsetValue);
-                    // Cast back to pointer
-                    argValue = builder.create<LLVM::IntToPtrOp>(funcOp.getLoc(), argTypes[i], localIntPtrValue);
-                }
 
                 unpackedArgs.push_back(argValue);
             }
