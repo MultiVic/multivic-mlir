@@ -16,18 +16,22 @@ class AddModel(nn.Module):
         return x + y
     
 class ConvModel(nn.Module):
-    def __init__(self):
+    def __init__(self, in_channels, out_channels, kernel_size=3, stride=1, padding=1):
         super(ConvModel, self).__init__()
-        self.conv = nn.Conv2d(in_channels=1, out_channels=1, kernel_size=3, stride=1, padding=1)
-        gauss_kernel = torch.tensor(
-            [[
-            [ [1., 2., 1.],
-              [2., 4., 2.],
-              [1., 2., 1.] ]
-            ]]
-        ) / 16.0
-        self.conv.weight.data.copy_(gauss_kernel)
-        self.conv.bias.data.zero_()
+        self.conv = nn.Conv2d(in_channels=in_channels, out_channels=out_channels, kernel_size=kernel_size, stride=stride, padding=padding)
+        # Initialize the weights with 0.5 for testing, bias with 0.0
+        nn.init.constant_(self.conv.weight, 0.5)
+        nn.init.constant_(self.conv.bias, 0.0)
+
+        # gauss_kernel = torch.tensor(
+        #     [[
+        #     [ [1., 2., 1.],
+        #       [2., 4., 2.],
+        #       [1., 2., 1.] ]
+        #     ]]
+        # ) / 16.0
+        # self.conv.weight.data.copy_(gauss_kernel)
+        # self.conv.bias.data.zero_()
 
     def forward(self, x):
         return self.conv(x)
@@ -40,8 +44,13 @@ def main(args):
         sample_input = (x, y)
 
     elif args.model == "conv":
-        model = ConvModel()
+        model = ConvModel(1, 1)
         x = torch.arange(32 * 32, dtype=torch.float32).reshape(1, 1, 32, 32)
+        sample_input = (x,)
+
+    elif args.model == "large_conv":
+        model = ConvModel(3, 16, stride=2)
+        x = torch.arange(3*224*224, dtype=torch.float32).reshape(1, 3, 224, 224)
         sample_input = (x,)
     
     elif args.model == "resnet18":
@@ -171,7 +180,7 @@ def export_via_jax(model, sample_input, filename_prefix, print_sample=False):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Create sample StableHLO files from PyTorch models.")
-    parser.add_argument("--model", type=str, choices=["add", "conv", "resnet18"], required=True, help="The model to export.")
+    parser.add_argument("--model", type=str, choices=["add", "conv", "large_conv", "resnet18"], required=True, help="The model to export.")
     parser.add_argument("--output_prefix", type=str, required=True, help="Prefix for the output StableHLO file.")
     parser.add_argument("--print-sample", action="store_true", help="Print sample input and output tensors.")
 
