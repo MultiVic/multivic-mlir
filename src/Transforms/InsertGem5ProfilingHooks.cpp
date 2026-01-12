@@ -33,17 +33,18 @@ struct InsertGem5ProfilingHooksPass : public multivic::impl::InsertGem5Profiling
         MLIRContext *context = &getContext();
         OpBuilder builder(module.getContext());
 
-        // Search all calls to launch_kernel
-        SmallVector<LLVM::CallOp> launchKernelCalls;
+        // Search all calls to launch_kernel, memcpy or memrefCopy
+        SmallVector<Operation *> relevantCalls;
         module.walk([&](LLVM::CallOp callOp) {
             LLVM::LLVMFuncOp calledFunc = module.lookupSymbol<LLVM::LLVMFuncOp>(callOp.getCallee().value());
-            if (calledFunc && calledFunc.getName() == "launch_kernel")
+            if (calledFunc && (calledFunc.getName() == "launch_kernel" || calledFunc.getName() == "memrefCopy"))
             {
-                launchKernelCalls.push_back(callOp);
+                relevantCalls.push_back(callOp);
             }
         });
+        module.walk([&](LLVM::MemcpyOp memcpyOp) { relevantCalls.push_back(memcpyOp); });
 
-        if (launchKernelCalls.empty())
+        if (relevantCalls.empty())
             return; // No launch_kernel calls found, nothing to do
 
         // Declare gem5_dump_stats with signature: void(i64, i64)
@@ -55,17 +56,18 @@ struct InsertGem5ProfilingHooksPass : public multivic::impl::InsertGem5Profiling
         declareFunctionIfNotExists(module, "m5_dump_stats", dumpFunctionType);
 
         // Insert gem5 dump stats before and after each launch_kernel call
-        for (LLVM::CallOp launchCall : launchKernelCalls)
+        for (auto call : relevantCalls)
         {
             // Create constant arguments (0, 0)
-            builder.setInsertionPoint(launchCall);
-            auto zero = builder.create<LLVM::ConstantOp>(launchCall.getLoc(), i64Type, builder.getI64IntegerAttr(0));
-            builder.create<LLVM::CallOp>(launchCall.getLoc(), TypeRange{}, "m5_dump_stats", ValueRange{zero, zero});
+            builder.setInsertionPoint(call);
+            auto zero = builder.create<LLVM::ConstantOp>(call->getLoc(), i64Type, builder.getI64IntegerAttr(0));
+            builder.create<LLVM::CallOp>(call->getLoc(), TypeRange{}, "m5_dump_stats", ValueRange{zero, zero});
 
             // Insert after the launch_kernel call
-            builder.setInsertionPointAfter(launchCall);
-            auto zero2 = builder.create<LLVM::ConstantOp>(launchCall.getLoc(), i64Type, builder.getI64IntegerAttr(0));
-            builder.create<LLVM::CallOp>(launchCall.getLoc(), TypeRange{}, "m5_dump_stats", ValueRange{zero2, zero2});
+            // builder.setInsertionPointAfter(call);
+            // auto zero2 = builder.create<LLVM::ConstantOp>(call->getLoc(), i64Type,
+            // builder.getI64IntegerAttr(0)); builder.create<LLVM::CallOp>(call->getLoc(), TypeRange{},
+            // "m5_dump_stats", ValueRange{zero2, zero2});
         }
     }
 };
