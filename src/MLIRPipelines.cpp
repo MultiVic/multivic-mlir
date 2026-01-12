@@ -35,12 +35,18 @@ void MLIRPipelines::applyMLIRPipelineWithSplit(mlir::OwningOpRef<mlir::ModuleOp>
             nullptr, [](mlir::Pass *pass, mlir::Operation *op) { return true; }, true, true, false, irSubdir);
     }
 
+    // Hard-coded maxTileSize for 2D tiling
+    // For convolution with 3 input channels and 16 output channels and float32 data type:
+    // - Tile 16x16 requires ~29.55 KB (fits in 64KB SPM)
+    // - Tile 14x14 requires ~22.80 KB (more headroom for other data)
+    const uint32_t maxTileSize = 16;
+
     std::string pipelineStr =
         "cse,"
         "func.func(stablehlo-legalize-to-linalg),"
         "func.func(linalg-fuse-elementwise-ops),"
         "func.func(tile-and-fuse-linalg{num-cores=" +
-        std::to_string(hwConfig.workerCoreCount) +
+        std::to_string(hwConfig.workerCoreCount) + " max-tile-size=" + std::to_string(maxTileSize) +
         "}),"
         "outline-worker-core-computations,"
         "canonicalize,"

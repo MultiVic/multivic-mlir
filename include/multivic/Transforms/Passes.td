@@ -133,6 +133,7 @@ def TileAndFuseLinalg : Pass<"tile-and-fuse-linalg", "::mlir::func::FuncOp"> {
 
   let options = [
     Option<"numCores", "num-cores", "unsigned", "2", "Number of cores to distribute computations to">,
+    Option<"maxTileSize", "max-tile-size", "unsigned", "64", "Maximum tile size along the tiling dimension">,
   ];
 }
 
