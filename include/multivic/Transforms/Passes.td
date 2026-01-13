@@ -147,5 +147,22 @@ def BubbleUpKernelCalls : Pass<"bubble-up-kernel-calls", "::mlir::func::FuncOp">
   let constructor = "::mlir::multivic::createBubbleUpKernelCallsPass()";
 }
 
+def DecomposeStridedCopies : Pass<"decompose-strided-copies", "::mlir::func::FuncOp"> {
+  let summary = "Decompose strided memref copies into loops over non-dense dimensions";
+  let description = [{
+    Decomposes memref.copy operations with non-dense (strided) memory layouts into nested loops
+    over the non-dense outer dimensions, with 2D-DMA-compatible copies for the inner contiguous dimensions.
+    This enables hardware 2D DMA to be used efficiently for multi-dimensional tensor copies where
+    outer dimensions (e.g., channels) are not contiguously laid out in memory.
+    
+    For example, a 4D copy [1, 16, 16, 16] with strides [200704, 12544, 112, 1] where channels
+    are non-dense will be decomposed into a loop over channels, with each iteration performing
+    a 2D strided copy that can use hardware 2D DMA.
+  }];
+
+  let constructor = "::mlir::multivic::createDecomposeStridedCopiesPass()";
+  let dependentDialects = ["::mlir::memref::MemRefDialect", "::mlir::scf::SCFDialect", "::mlir::arith::ArithDialect"];
+}
+
 
 #endif // MULTIVIC_TRANSFORMS_PASSES_TD

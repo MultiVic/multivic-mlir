@@ -61,6 +61,7 @@ void MLIRPipelines::applyMLIRPipelineWithSplit(mlir::OwningOpRef<mlir::ModuleOp>
         "canonicalize,"
         "remove-redundant-copies,"
         "assign-kernel-ids,"
+        "func.func(decompose-strided-copies),"
         "func.func(expand-strided-metadata),"
         "split-module";
 
