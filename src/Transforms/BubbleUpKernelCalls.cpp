@@ -148,8 +148,11 @@ struct BubbleUpKernelCallsPass : public multivic::impl::BubbleUpKernelCallsBase<
                 }
             }
 
-            for (func::CallOp callOp : kernelCalls)
+            // Process kernel calls in reverse order so that later calls can bubble up
+            // and leapfrog earlier calls, creating consistent ordering across all batches
+            for (auto it = kernelCalls.rbegin(); it != kernelCalls.rend(); ++it)
             {
+                func::CallOp callOp = *it;
                 std::optional<int> coreId = getCoreId(callOp);
                 if (!coreId.has_value())
                 {
