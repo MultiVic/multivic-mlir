@@ -36,9 +36,6 @@ void MLIRPipelines::applyMLIRPipelineWithSplit(mlir::OwningOpRef<mlir::ModuleOp>
     }
 
     // Hard-coded maxTileSize for 2D tiling
-    // For convolution with 3 input channels and 16 output channels and float32 data type:
-    // - Tile 16x16 requires ~29.55 KB (fits in 64KB SPM)
-    // - Tile 14x14 requires ~22.80 KB (more headroom for other data)
     const uint32_t maxTileSize = 28;
 
     std::string pipelineStr =
