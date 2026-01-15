@@ -3,6 +3,7 @@
 
 #include "mlir/Dialect/Func/IR/FuncOps.h"
 #include "mlir/Dialect/Linalg/IR/Linalg.h"
+#include "mlir/Dialect/Tensor/IR/Tensor.h"
 #include "llvm/ADT/StringRef.h"
 
 namespace mlir::multivic
@@ -50,9 +51,43 @@ struct OutlineWorkerCoreComputationsPass
 
     // Ops that can be skipped over while grouping (constants, empty, etc)
     // but might be cloned later if they are dependencies.
+    // This function recursively checks if an op and its dependencies are all "glue" ops.
     bool isGlueOp(Operation *op)
     {
-        return op && (isa<arith::ConstantOp>(op) || isa<tensor::SplatOp>(op));
+        if (!op)
+            return false;
+
+        // Direct glue ops
+        if (isa<arith::ConstantOp>(op) || isa<tensor::SplatOp>(op))
+            return true;
+
+        // Extract slice from a glue op is also a glue op
+        if (auto extractSlice = dyn_cast<tensor::ExtractSliceOp>(op))
+        {
+            return isGlueOp(extractSlice.getSource().getDefiningOp());
+        }
+
+        return false;
+    }
+
+    // Collects all glue ops in a dependency chain (e.g., extract_slice + its source constant)
+    void collectGlueOps(Operation *op, llvm::SetVector<Operation *> &glueOps)
+    {
+        if (!op || glueOps.count(op))
+            return;
+
+        if (isa<arith::ConstantOp>(op) || isa<tensor::SplatOp>(op))
+        {
+            glueOps.insert(op);
+            return;
+        }
+
+        if (auto extractSlice = dyn_cast<tensor::ExtractSliceOp>(op))
+        {
+            // First collect dependencies, then add this op (to ensure correct clone order)
+            collectGlueOps(extractSlice.getSource().getDefiningOp(), glueOps);
+            glueOps.insert(op);
+        }
     }
 
     // Helper: converts static types to dynamic types (e.g., tensor<32xf32> -> tensor<?xf32>)
@@ -266,7 +301,7 @@ struct OutlineWorkerCoreComputationsPass
                     // If not internal, it is a dependency we must capture
                     if (isGlueOp(defOp))
                     {
-                        constantsToClone.insert(defOp);
+                        collectGlueOps(defOp, constantsToClone);
                     }
                     else
                     {
@@ -344,7 +379,7 @@ struct OutlineWorkerCoreComputationsPass
             // Clone constants
             for (Operation *cOp : constantsToClone)
             {
-                Operation *cloned = kernelBuilder.clone(*cOp);
+                Operation *cloned = kernelBuilder.clone(*cOp, mapper);
                 mapper.map(cOp->getResult(0), cloned->getResult(0));
             }
 
