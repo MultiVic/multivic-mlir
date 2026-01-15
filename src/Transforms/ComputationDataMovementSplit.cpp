@@ -56,8 +56,12 @@ struct OutlineWorkerCoreComputationsPass
     }
 
     // Helper: converts static types to dynamic types (e.g., tensor<32xf32> -> tensor<?xf32>)
+    // Only applies the conversion if useDynamicKernelParams is enabled
     Type makeDynamic(Type type)
     {
+        if (!useDynamicKernelParams)
+            return type;
+
         if (auto tensorTy = dyn_cast<RankedTensorType>(type))
         {
             return RankedTensorType::get(SmallVector<int64_t>(tensorTy.getRank(), ShapedType::kDynamic),
@@ -352,12 +356,15 @@ struct OutlineWorkerCoreComputationsPass
                 // Remove Core ID from generic kernel body
                 cloned->removeAttr("multivic.worker_core_id");
 
-                // Dynamic Results
-                for (Value result : cloned->getResults())
+                // Dynamic Results (only if using dynamic params)
+                if (useDynamicKernelParams)
                 {
-                    if (auto tensorType = dyn_cast<RankedTensorType>(result.getType()))
+                    for (Value result : cloned->getResults())
                     {
-                        result.setType(makeDynamic(tensorType));
+                        if (auto tensorType = dyn_cast<RankedTensorType>(result.getType()))
+                        {
+                            result.setType(makeDynamic(tensorType));
+                        }
                     }
                 }
             }
@@ -374,11 +381,11 @@ struct OutlineWorkerCoreComputationsPass
         }
 
         // --- Call generation phase ---
-        // Cast static host inputs to dynamic kernel inputs
+        // Cast static host inputs to dynamic kernel inputs (only if using dynamic params)
         SmallVector<Value> castedInputs;
         for (auto [input, targetType] : llvm::zip(inputs, inputTypes))
         {
-            if (input.getType() != targetType)
+            if (useDynamicKernelParams && input.getType() != targetType)
             {
                 Value cast = hostBuilder.create<tensor::CastOp>(loc, targetType, input);
                 castedInputs.push_back(cast);
@@ -397,13 +404,13 @@ struct OutlineWorkerCoreComputationsPass
             callOp->setAttr("multivic.worker_core_id", coreIdAttr);
         }
 
-        // Cast dynamic outputs to static shapes
+        // Cast dynamic outputs to static shapes (only if using dynamic params)
         auto outputIt = outputs.begin();
         for (Value dynResult : callOp.getResults())
         {
             Value originalResults = *outputIt++;
 
-            if (dynResult.getType() != originalResults.getType())
+            if (useDynamicKernelParams && dynResult.getType() != originalResults.getType())
             {
                 Value castBack = hostBuilder.create<tensor::CastOp>(loc, originalResults.getType(), dynResult);
                 // Replace all uses of the original result with the casted value

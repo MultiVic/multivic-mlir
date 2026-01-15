@@ -39,7 +39,7 @@ void MLIRPipelines::applyMLIRPipelineWithSplit(mlir::OwningOpRef<mlir::ModuleOp>
     // For convolution with 3 input channels and 16 output channels and float32 data type:
     // - Tile 16x16 requires ~29.55 KB (fits in 64KB SPM)
     // - Tile 14x14 requires ~22.80 KB (more headroom for other data)
-    const uint32_t maxTileSize = 16;
+    const uint32_t maxTileSize = 28;
 
     std::string pipelineStr =
         "cse,"
@@ -48,7 +48,7 @@ void MLIRPipelines::applyMLIRPipelineWithSplit(mlir::OwningOpRef<mlir::ModuleOp>
         "func.func(tile-and-fuse-linalg{num-cores=" +
         std::to_string(hwConfig.workerCoreCount) + " max-tile-size=" + std::to_string(maxTileSize) +
         "}),"
-        "outline-worker-core-computations,"
+        "outline-worker-core-computations{use-dynamic-kernel-params=false},"
         "canonicalize,"
         "one-shot-bufferize{bufferize-function-boundaries},"
         "drop-equivalent-buffer-results,"

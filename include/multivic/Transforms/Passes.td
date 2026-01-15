@@ -23,6 +23,10 @@ def OutlineWorkerCoreComputations : Pass<"outline-worker-core-computations", "::
   let constructor = "::mlir::multivic::createOutlineWorkerCoreComputationsPass()";
 
   let dependentDialects = ["::mlir::func::FuncDialect"];
+
+  let options = [
+    Option<"useDynamicKernelParams", "use-dynamic-kernel-params", "bool", "true", "Make kernel parameter types dynamic to allow more reuse">
+  ];
 }
 
 def InsertExplicitDataMovements : Pass<"insert-explicit-data-movements", "::mlir::ModuleOp"> {
