@@ -11,16 +11,34 @@ worker_cores:
       d-spm:
         local-address: 0x80010000
         global-address: 0x20010000
-        size: 65536 # 64 KiB
+        size: 262144 # 256 KiB
     - id: 1
       i-spm:
         local-address: 0x80000000
-        global-address: 0x20020000
+        global-address: 0x20050000
         size: 65536   # 64 KiB
       d-spm:
         local-address: 0x80010000
-        global-address: 0x20030000
-        size: 65536 # 64 KiB
+        global-address: 0x20060000
+        size: 262144 # 256 KiB
+    - id: 2
+      i-spm:
+        local-address: 0x80000000
+        global-address: 0x200A0000
+        size: 65536   # 64 KiB
+      d-spm:
+        local-address: 0x80010000
+        global-address: 0x200B0000
+        size: 262144 # 256 KiB
+    - id: 3
+      i-spm:
+        local-address: 0x80000000
+        global-address: 0x200F0000
+        size: 65536   # 64 KiB
+      d-spm:
+        local-address: 0x80010000
+        global-address: 0x20100000
+        size: 262144 # 256 KiB
   
 management_core:
   main-memory:
