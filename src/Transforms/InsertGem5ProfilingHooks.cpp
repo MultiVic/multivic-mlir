@@ -33,18 +33,23 @@ struct InsertGem5ProfilingHooksPass : public multivic::impl::InsertGem5Profiling
         MLIRContext *context = &getContext();
         OpBuilder builder(module.getContext());
 
-        // Search all calls to launch_kernel, memcpy or memrefCopy
-        SmallVector<Operation *> relevantCalls;
+        // Search all relevant calls
+        SmallVector<LLVM::CallOp> launch_kernel_calls;
+        SmallVector<LLVM::CallOp> wait_calls;
         module.walk([&](LLVM::CallOp callOp) {
             LLVM::LLVMFuncOp calledFunc = module.lookupSymbol<LLVM::LLVMFuncOp>(callOp.getCallee().value());
-            if (calledFunc && (calledFunc.getName() == "launch_kernel" || calledFunc.getName() == "memrefCopy"))
+
+            if (calledFunc && (calledFunc.getName() == "launch_kernel"))
             {
-                relevantCalls.push_back(callOp);
+                launch_kernel_calls.push_back(callOp);
+            }
+            else if (calledFunc && (calledFunc.getName() == "wait_for_kernel_completion"))
+            {
+                wait_calls.push_back(callOp);
             }
         });
-        module.walk([&](LLVM::MemcpyOp memcpyOp) { relevantCalls.push_back(memcpyOp); });
 
-        if (relevantCalls.empty())
+        if (launch_kernel_calls.empty() && wait_calls.empty())
             return; // No launch_kernel calls found, nothing to do
 
         // Declare gem5_dump_stats with signature: void(i64, i64)
@@ -56,7 +61,7 @@ struct InsertGem5ProfilingHooksPass : public multivic::impl::InsertGem5Profiling
         declareFunctionIfNotExists(module, "m5_dump_stats", dumpFunctionType);
 
         // Insert gem5 dump stats before and after each launch_kernel call
-        for (auto call : relevantCalls)
+        for (auto call : launch_kernel_calls)
         {
             // Create constant arguments (0, 0)
             builder.setInsertionPoint(call);
@@ -68,6 +73,19 @@ struct InsertGem5ProfilingHooksPass : public multivic::impl::InsertGem5Profiling
             // auto zero2 = builder.create<LLVM::ConstantOp>(call->getLoc(), i64Type,
             // builder.getI64IntegerAttr(0)); builder.create<LLVM::CallOp>(call->getLoc(), TypeRange{},
             // "m5_dump_stats", ValueRange{zero2, zero2});
+        }
+
+        // Insert gem5 dump stats before and after each wait call
+        for (auto call : wait_calls)
+        {
+            // Create constant arguments (0, 0)
+            builder.setInsertionPoint(call);
+            auto zero = builder.create<LLVM::ConstantOp>(call->getLoc(), i64Type, builder.getI64IntegerAttr(0));
+            builder.create<LLVM::CallOp>(call->getLoc(), TypeRange{}, "m5_dump_stats", ValueRange{zero, zero});
+
+            // Insert after the wait call
+            builder.setInsertionPointAfter(call);
+            builder.create<LLVM::CallOp>(call->getLoc(), TypeRange{}, "m5_dump_stats", ValueRange{zero, zero});
         }
     }
 };
