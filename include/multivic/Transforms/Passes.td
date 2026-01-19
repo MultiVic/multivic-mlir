@@ -125,7 +125,7 @@ def TileAndFuseLinalg : Pass<"tile-and-fuse-linalg", "::mlir::func::FuncOp"> {
   let dependentDialects = ["::mlir::linalg::LinalgDialect"];
 
   let options = [
-    Option<"maxTileSize", "max-tile-size", "unsigned", "64", "Maximum tile size along the tiling dimension">,
+    Option<"tileSize", "tile-size", "unsigned", "64", "Maximum tile size along the tiling dimension">,
   ];
 }
 

@@ -51,7 +51,7 @@ struct TileAndFuseLinalgPass : public multivic::impl::TileAndFuseLinalgBase<Tile
 
             // Define the tiling options
             scf::SCFTilingOptions tilingOptions;
-            SmallVector<int64_t> rawTileSize = {0, 0, 28, 28};
+            SmallVector<int64_t> rawTileSize = {0, 0, this->tileSize, this->tileSize};
             SmallVector<OpFoldResult> tileSizes;
             for (auto size : rawTileSize)
             {
@@ -81,8 +81,6 @@ struct TileAndFuseLinalgPass : public multivic::impl::TileAndFuseLinalgBase<Tile
                 rewriter.replaceOp(op, tiledLoop->getResults());
             }
         });
-
-        // TODO assign core_ids to all tiles in round-robin
     }
 };
 } // namespace

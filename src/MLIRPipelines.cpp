@@ -35,15 +35,15 @@ void MLIRPipelines::applyMLIRPipelineWithSplit(mlir::OwningOpRef<mlir::ModuleOp>
             nullptr, [](mlir::Pass *pass, mlir::Operation *op) { return true; }, true, true, false, irSubdir);
     }
 
-    // Hard-coded maxTileSize for 2D tiling
-    const uint32_t maxTileSize = 28;
+    // Hard-coded tileSize for 2D tiling
+    const uint32_t tileSize = 28;
 
     std::string pipelineStr =
         "cse,"
         "func.func(stablehlo-legalize-to-linalg),"
         "func.func(linalg-fuse-elementwise-ops),"
-        "func.func(tile-and-fuse-linalg{max-tile-size=" +
-        std::to_string(maxTileSize) +
+        "func.func(tile-and-fuse-linalg{tile-size=" +
+        std::to_string(tileSize) +
         "}),"
         "outline-worker-core-computations{use-dynamic-kernel-params=false},"
         "canonicalize,"
