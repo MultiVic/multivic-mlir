@@ -109,6 +109,9 @@ struct InferKernelAccessAttributesPass
                 bool isWritten = false;
                 SmallPtrSet<Value, 4> visited;
 
+                if (funcOp.getArgAttr(arg.getArgNumber(), "multivic.access"))
+                    continue; // Skip already annotated arguments
+
                 checkUsage(arg, isRead, isWritten, visited);
 
                 // Set attributes based on analysis
