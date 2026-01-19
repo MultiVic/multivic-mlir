@@ -3,8 +3,13 @@
 
 #include "mlir/Dialect/Func/IR/FuncOps.h"
 #include "mlir/Dialect/MemRef/IR/MemRef.h"
+#include "mlir/Dialect/SCF/IR/SCF.h"
 #include "mlir/IR/Builders.h"
 #include "mlir/IR/SymbolTable.h"
+
+#include "llvm/ADT/STLExtras.h"
+
+#include <map>
 
 namespace mlir::multivic
 {
@@ -20,9 +25,12 @@ struct InsertExplicitDataMovementsPass
     : public multivic::impl::InsertExplicitDataMovementsBase<InsertExplicitDataMovementsPass>
 {
     using Base = multivic::impl::InsertExplicitDataMovementsBase<InsertExplicitDataMovementsPass>;
-
-    // Inherit constructors from the base class
     using Base::Base;
+
+    struct CoreResources
+    {
+        SmallVector<Value> spmBuffers;
+    };
 
     void runOnOperation() override
     {
@@ -30,242 +38,177 @@ struct InsertExplicitDataMovementsPass
         SymbolTable symbolTable(module);
         MLIRContext *ctx = &getContext();
 
-        // Identify all Worker Kernels
+        // 1. Canonicalize Kernels (Update signatures to MemRef)
         std::vector<func::FuncOp> kernels;
         module.walk([&](func::FuncOp funcOp) {
             if (funcOp->hasAttr("multivic.worker_kernel"))
-            {
                 kernels.push_back(funcOp);
-            }
         });
 
         for (func::FuncOp kernel : kernels)
         {
-            // Create canonical type for kernel input types
-            SmallVector<Type> canonicalInputTypes;
+            SmallVector<Type> inputTypes;
             for (Type t : kernel.getArgumentTypes())
             {
                 if (auto mrt = dyn_cast<MemRefType>(t))
+                    inputTypes.push_back(MemRefType::get(mrt.getShape(), mrt.getElementType()));
+                else
+                    inputTypes.push_back(t);
+            }
+            // Kernels return void in this model
+            kernel.setType(FunctionType::get(ctx, inputTypes, {}));
+
+            Block &entry = kernel.front();
+            for (unsigned i = 0; i < entry.getNumArguments(); ++i)
+                entry.getArgument(i).setType(inputTypes[i]);
+        }
+
+        // 2. Process Loops
+        // We look for scf.for loops created by the previous pass
+        module.walk([&](scf::ForOp loop) { processLoop(loop, symbolTable); });
+    }
+
+    void processLoop(scf::ForOp loop, SymbolTable &symbolTable)
+    {
+        // Map: CoreID -> Buffers allocated for this iteration
+        std::map<int64_t, CoreResources> resources;
+        Block *body = loop.getBody();
+        OpBuilder allocBuilder(&body->front()); // Insert at top of loop
+
+        // A. ALLOCATION PHASE
+        // Scan body for calls to find what we need to allocate
+        loop.walk([&](func::CallOp callOp) {
+            if (!callOp->hasAttr("multivic.worker_core_id"))
+                return;
+            int64_t coreId = callOp->getAttrOfType<IntegerAttr>("multivic.worker_core_id").getInt();
+
+            // Only allocate once per core per loop iteration
+            if (resources.count(coreId))
+                return;
+
+            func::FuncOp kernel = symbolTable.lookup<func::FuncOp>(callOp.getCallee());
+            auto coreIdAttr = allocBuilder.getI64IntegerAttr(coreId);
+            CoreResources &res = resources[coreId];
+
+            for (Type t : kernel.getArgumentTypes())
+            {
+                if (auto memT = dyn_cast<MemRefType>(t))
                 {
-                    // Ensure we keep the shape (likely dynamic) but strip affine maps
-                    canonicalInputTypes.push_back(MemRefType::get(mrt.getShape(), mrt.getElementType()));
+                    auto alloc = allocBuilder.create<multivic::AllocSPMOp>(callOp.getLoc(), memT, ValueRange{},
+                                                                           coreIdAttr, IntegerAttr());
+                    res.spmBuffers.push_back(alloc);
                 }
                 else
                 {
-                    canonicalInputTypes.push_back(t);
+                    res.spmBuffers.push_back(nullptr);
                 }
             }
+        });
 
-            // Same canonicallization for result types
-            SmallVector<Type> canonicalResultTypes;
-            for (Type t : kernel.getResultTypes())
+        // B. LAUNCH PHASE (Replace Calls)
+        loop.walk([&](func::CallOp callOp) {
+            if (!callOp->hasAttr("multivic.worker_core_id"))
+                return;
+            int64_t coreId = callOp->getAttrOfType<IntegerAttr>("multivic.worker_core_id").getInt();
+
+            OpBuilder b(callOp);
+            func::FuncOp kernel = symbolTable.lookup<func::FuncOp>(callOp.getCallee());
+            CoreResources &res = resources[coreId];
+            SmallVector<Value> newArgs;
+
+            for (auto [idx, opArg] : llvm::enumerate(callOp.getOperands()))
             {
-                if (auto mrt = dyn_cast<MemRefType>(t))
+                Value spmBuf = res.spmBuffers[idx];
+                if (spmBuf)
                 {
-                    canonicalResultTypes.push_back(MemRefType::get(mrt.getShape(), mrt.getElementType()));
-                }
-                else
-                {
-                    canonicalResultTypes.push_back(t);
-                }
-            }
-
-            // --- Update the Kernel (Callee) ---
-            // Update the function type to use the canonical types
-            auto newFuncType = FunctionType::get(ctx, canonicalInputTypes, canonicalResultTypes);
-            kernel.setType(newFuncType);
-
-            // Update the entry block arguments to match
-            Block &entryBlock = kernel.front();
-            for (unsigned i = 0; i < entryBlock.getNumArguments(); ++i)
-            {
-                entryBlock.getArgument(i).setType(canonicalInputTypes[i]);
-            }
-
-            // --- Update all Call Sites (Host) ---
-            // Find all calls to this kernel and insert the data movement adapters
-            auto uses = symbolTable.getSymbolUses(kernel, module);
-            if (!uses)
-                continue;
-
-            // Collect calls to vector to avoid iterator invalidation
-            std::vector<func::CallOp> callsToUpdate;
-            for (auto use : *uses)
-            {
-                if (auto callOp = dyn_cast<func::CallOp>(use.getUser()))
-                {
-                    callsToUpdate.push_back(callOp);
-                }
-            }
-
-            for (func::CallOp callOp : callsToUpdate)
-            {
-                OpBuilder builder(callOp);
-                Location loc = callOp.getLoc();
-
-                // Values passed to the call (dynamic shapes)
-                SmallVector<Value> newCallArgs;
-                // Hold the actual buffers allocated (static types)
-                SmallVector<Value> allocatedBuffers;
-
-                int64_t worker_core_id = 0;
-                if (callOp->hasAttr("multivic.worker_core_id"))
-                {
-                    worker_core_id = callOp->getAttrOfType<IntegerAttr>("multivic.worker_core_id").getInt();
-                }
-                auto workerCoreIdAttr = builder.getI64IntegerAttr(worker_core_id);
-
-                // 1. Alloc & Copy (Host -> Scratchpad)
-                for (auto [idx, pair] : llvm::enumerate(llvm::zip(callOp.getOperands(), canonicalInputTypes)))
-                {
-                    auto [operand, canonicalType] = pair;
-
-                    // Check access mode from Callee
-                    StringRef access = "read_write"; // Default to read_write
-
-                    // Peak through cast to find static source
-                    Value sourceBuffer = operand;
-                    MemRefType allocationType = dyn_cast<MemRefType>(canonicalType);
-
-                    while (auto castOp = sourceBuffer.getDefiningOp<memref::CastOp>())
-                    {
-                        sourceBuffer = castOp.getSource();
-                    }
-
-                    // Determine allocation type
-                    if (auto staticSourceType = dyn_cast<MemRefType>(sourceBuffer.getType()))
-                    {
-                        if (staticSourceType.hasStaticShape() && allocationType)
-                        {
-                            // Create a MemRefType with the STATIC shape but generic layout
-                            allocationType =
-                                MemRefType::get(staticSourceType.getShape(), staticSourceType.getElementType());
-                        }
-                    }
-
-                    // Attempt to get the attribute
+                    // Check access type
+                    StringRef access = "read_write";
                     if (auto attr = kernel.getArgAttrOfType<StringAttr>(idx, "multivic.access"))
-                    {
                         access = attr.getValue();
+
+                    // COPY IN (Host -> SPM)
+                    if (access != "write" && access != "temp_var")
+                    {
+                        b.create<memref::CopyOp>(callOp.getLoc(), opArg, spmBuf);
                     }
 
-                    if (allocationType)
+                    // Cast if needed (Static vs Dynamic)
+                    if (spmBuf.getType() != kernel.getArgumentTypes()[idx])
                     {
-                        auto allocOp = builder.create<multivic::AllocSPMOp>(loc, allocationType, ValueRange{},
-                                                                            workerCoreIdAttr, IntegerAttr());
-
-                        Value scratchpad = allocOp.getMemref();
-                        allocatedBuffers.push_back(scratchpad);
-
-                        // SMART COPY IN:
-                        // Copy if it is "read" OR "read_write".
-                        // Do NOT copy if it is "write" (Result Buffer).
-                        if (access == "read" || access == "read_write")
-                        {
-                            builder.create<memref::CopyOp>(loc, operand, allocOp.getMemref());
-                        }
-
-                        if (scratchpad.getType() != canonicalType)
-                        {
-                            Value castArg = builder.create<memref::CastOp>(loc, canonicalType, scratchpad);
-                            newCallArgs.push_back(castArg);
-                        }
-                        else
-                        {
-                            newCallArgs.push_back(scratchpad);
-                        }
+                        Value cast = b.create<memref::CastOp>(callOp.getLoc(), kernel.getArgumentTypes()[idx], spmBuf);
+                        newArgs.push_back(cast);
                     }
                     else
                     {
-                        // Pass through non-memref args (e.g. indices)
-                        newCallArgs.push_back(operand);
-                        allocatedBuffers.push_back(operand);
+                        newArgs.push_back(spmBuf);
                     }
                 }
-
-                // 2. Perform the Call (Canonical -> Canonical)
-                auto newCallOp =
-                    builder.create<func::CallOp>(loc, kernel.getSymName(), canonicalResultTypes, newCallArgs);
-                // Preserve attributes from the original call operation
-                newCallOp->setAttrs(callOp->getAttrs());
-
-                // Find latest possible insertion point for wait, copy-back and dealloc
-                // Before the next call on the same worker core or before the results are used
-                // TODO
-                builder.setInsertionPointAfter(newCallOp);
-
-                // Wait for completion of the launched worker
-                builder.create<multivic::WaitWorkerOp>(loc, workerCoreIdAttr);
-
-                // 3. Copy Back (Scratchpad -> Host)
-                // In bufferization, output buffers are usually passed as args.
-                // We copy from the scratchpad buffer back to the original host buffer.
-                int argIdx = 0;
-                for (Value originalOperand : callOp.getOperands())
+                else
                 {
-                    Value sourceBuffer = originalOperand;
-                    if (auto castOp = originalOperand.getDefiningOp<memref::CastOp>())
-                    {
-                        sourceBuffer = castOp.getSource();
-                    }
-
-                    if (isa<MemRefType>(sourceBuffer.getType()))
-                    {
-                        Value spadBuffer = allocatedBuffers[argIdx];
-
-                        // Default to "write" if no attribute is found, ensuring copy-back
-                        StringRef access = "read_write"; // Default to read_write
-
-                        // Check the attribute on the kernel function
-                        if (auto attr = kernel.getArgAttrOfType<StringAttr>(argIdx, "multivic.access"))
-                        {
-                            access = attr.getValue();
-                        }
-
-                        // SMART COPY BACK logic:
-                        // Copy if "write" (Result) OR "read_write" (Accumulator/In-Out)
-                        // Do NOT copy if "read" (Input)
-                        if (access == "write" || access == "read_write")
-                        {
-                            builder.create<memref::CopyOp>(loc, spadBuffer, sourceBuffer);
-                        }
-                    }
-                    argIdx++;
+                    newArgs.push_back(opArg);
                 }
-
-                // 4. Dealloc
-                for (Value buffer : allocatedBuffers)
-                {
-                    if (isa<MemRefType>(buffer.getType()))
-                    {
-                        builder.create<multivic::DeallocSPMOp>(loc, buffer, workerCoreIdAttr);
-                    }
-                }
-
-                // 5. Reconnect Host Dataflow
-                // The old call returned 'Strided MemRefs'. The new call returns 'Canonical MemRefs'.
-                // To replace uses, we must Cast the new Canonical results back to Strided.
-                if (callOp.getNumResults() > 0)
-                {
-                    SmallVector<Value> replacements;
-                    for (auto [newResult, oldResult] : llvm::zip(newCallOp.getResults(), callOp.getResults()))
-                    {
-                        if (newResult.getType() != oldResult.getType())
-                        {
-                            Value cast = builder.create<memref::CastOp>(loc, oldResult.getType(), newResult);
-                            replacements.push_back(cast);
-                        }
-                        else
-                        {
-                            replacements.push_back(newResult);
-                        }
-                    }
-                    callOp->replaceAllUsesWith(replacements);
-                }
-
-                callOp.erase();
             }
-        }
+
+            auto newCall = b.create<func::CallOp>(callOp.getLoc(), callOp.getCallee(), TypeRange{}, newArgs);
+            newCall->setAttrs(callOp->getAttrs());
+            callOp.erase();
+        });
+
+        // C. SYNC PHASE (CopyOut + Dealloc around explicit waits)
+        loop.walk([&](multivic::WaitWorkerOp waitOp) {
+            int64_t coreId = waitOp.getWorkerCoreId();
+            auto resIt = resources.find(coreId);
+            if (resIt == resources.end())
+                return;
+            CoreResources &res = resIt->second;
+
+            OpBuilder b(waitOp);
+            auto coreIdAttr = b.getI64IntegerAttr(coreId);
+
+            // Find the buffer corresponding to the kernel output (heuristic: match dest shape)
+            auto findCopyOut = [&](Operation *start) -> memref::CopyOp {
+                for (Operation *cursor = start->getNextNode(); cursor; cursor = cursor->getNextNode())
+                {
+                    if (auto nextWait = dyn_cast<multivic::WaitWorkerOp>(cursor))
+                        break; // Do not cross into the next core's sync block
+                    if (isa<scf::YieldOp>(cursor))
+                        break;
+                    if (auto copy = dyn_cast<memref::CopyOp>(cursor))
+                        return copy;
+                }
+                return memref::CopyOp();
+            };
+
+            memref::CopyOp copyOp = findCopyOut(waitOp.getOperation());
+
+            if (copyOp)
+            {
+                Value spmOutput = nullptr;
+                Type destType = copyOp.getTarget().getType();
+                for (Value buf : llvm::reverse(res.spmBuffers))
+                {
+                    if (buf && cast<MemRefType>(buf.getType()).getShape() == cast<MemRefType>(destType).getShape())
+                    {
+                        spmOutput = buf;
+                        break;
+                    }
+                }
+
+                if (spmOutput)
+                    copyOp.setOperand(0, spmOutput);
+            }
+
+            // Deallocate SPM buffers after the copy (or immediately after wait if copy missing)
+            Operation *insertAfter = copyOp ? static_cast<Operation *>(copyOp.getOperation())
+                                            : static_cast<Operation *>(waitOp.getOperation());
+            OpBuilder cleanupBuilder(waitOp);
+            cleanupBuilder.setInsertionPointAfter(insertAfter);
+            for (Value buf : res.spmBuffers)
+            {
+                if (buf)
+                    cleanupBuilder.create<multivic::DeallocSPMOp>(waitOp.getLoc(), buf, coreIdAttr);
+            }
+        });
     }
 };
 } // namespace
