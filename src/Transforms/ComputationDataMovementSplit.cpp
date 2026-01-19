@@ -132,7 +132,10 @@ struct OutlineWorkerCoreComputationsPass
         for (Value v : outputs)
             outputTypes.push_back(v.getType());
 
-        std::string kernelName = (Twine(loop->getParentOfType<func::FuncOp>().getName()) + "_kernel").str();
+        static unsigned kernelCounter = 0;
+        func::FuncOp parentFunc = loop->getParentOfType<func::FuncOp>();
+        std::string kernelName =
+            parentFunc.getSymName().str() + "_kernel_" + std::to_string(kernelCounter++);
 
         FunctionType funcType = builder.getFunctionType(inputTypes, outputTypes);
         func::FuncOp kernelFunc = builder.create<func::FuncOp>(loop.getLoc(), kernelName, funcType);
