@@ -3,6 +3,8 @@
 
 #include "mlir/Dialect/Func/IR/FuncOps.h"
 #include "mlir/Dialect/Linalg/IR/Linalg.h"
+#include "mlir/Dialect/Math/IR/Math.h"
+#include "mlir/Dialect/SCF/IR/SCF.h"
 #include "mlir/Dialect/Tensor/IR/Tensor.h"
 #include "llvm/ADT/StringRef.h"
 
@@ -17,453 +19,239 @@ using namespace mlir;
 
 namespace
 {
-struct MarkWorkerCoreComputationsPass
-    : public multivic::impl::MarkWorkerCoreComputationsBase<MarkWorkerCoreComputationsPass>
-{
-    using Base = multivic::impl::MarkWorkerCoreComputationsBase<MarkWorkerCoreComputationsPass>;
-    using Base::Base;
-
-    void runOnOperation() override
-    {
-        func::FuncOp func = getOperation();
-        OpBuilder builder(&getContext());
-
-        constexpr llvm::StringLiteral targetAttrName = multivic::TargetAttr::name;
-
-        // Traverse all operations in the function
-        func.walk([&](linalg::LinalgOp linalgOp) {
-            // Lambda will be called for each Linalg operation
-            // Here we mark the operation with an attribute
-            auto targetAttr = multivic::TargetAttr::get(builder.getContext(), multivic::Target::WorkerCore);
-            linalgOp->setAttr(targetAttrName, targetAttr);
-        });
-    }
-};
-
 struct OutlineWorkerCoreComputationsPass
     : public multivic::impl::OutlineWorkerCoreComputationsBase<OutlineWorkerCoreComputationsPass>
 {
     using Base = multivic::impl::OutlineWorkerCoreComputationsBase<OutlineWorkerCoreComputationsPass>;
     using Base::Base;
 
-    // Cache of generated kernels to allow reuse
-    SmallVector<func::FuncOp> generatedKernels;
-
-    // Ops that can be skipped over while grouping (constants, empty, etc)
-    // but might be cloned later if they are dependencies.
-    // This function recursively checks if an op and its dependencies are all "glue" ops.
-    bool isGlueOp(Operation *op)
+    // Determine if an operation is a compute operation that should be moved to the worker core.
+    // TODO
+    bool isComputeOp(Operation *op)
     {
-        if (!op)
-            return false;
-
-        // Direct glue ops
-        if (isa<arith::ConstantOp>(op) || isa<tensor::SplatOp>(op))
+        // 1. Linalg Ops are always compute
+        if (isa<linalg::LinalgDialect>(op->getDialect()))
             return true;
 
-        // Extract slice from a glue op is also a glue op
-        if (auto extractSlice = dyn_cast<tensor::ExtractSliceOp>(op))
+        // 2. Arith/Math Ops: Only if they operate on Tensors or Floats.
+        if (isa<arith::ArithDialect, math::MathDialect>(op->getDialect()))
         {
-            return isGlueOp(extractSlice.getSource().getDefiningOp());
+            if (isa<arith::ConstantOp>(op))
+                return false;
+
+            // Check results
+            for (Type t : op->getResultTypes())
+            {
+                if (isa<TensorType>(t) || isa<FloatType>(t))
+                    return true;
+                // Exclude Index, Integer (i32, i64, i1), etc.
+            }
+
+            return false;
         }
+
+        // 3. Tensor.empty is used as init accumulator for linalg
+        if (isa<tensor::EmptyOp>(op))
+            return false;
 
         return false;
     }
 
-    // Collects all glue ops in a dependency chain (e.g., extract_slice + its source constant)
-    void collectGlueOps(Operation *op, llvm::SetVector<Operation *> &glueOps)
+    void extractKernelsFromLoop(scf::ForallOp forallOp, ModuleOp module, SymbolTable &symbolTable)
     {
-        if (!op || glueOps.count(op))
+        Block *body = forallOp.getBody();
+
+        // 1. Identify Clusters of Compute Ops
+        // We use a SetVector to maintain topological order
+        llvm::SetVector<Operation *> computeCluster;
+
+        for (Operation &op : *body)
+        {
+            if (isComputeOp(&op))
+            {
+                computeCluster.insert(&op);
+            }
+        }
+
+        if (computeCluster.empty())
             return;
 
-        if (isa<arith::ConstantOp>(op) || isa<tensor::SplatOp>(op))
-        {
-            glueOps.insert(op);
-            return;
-        }
+        // TODO In a generic pass, you might split this cluster into multiple if they aren't connected.
+        // For this implementation, we treat the contiguous block of compute ops as one kernel.
+        // (A more advanced graph analysis could find connected components here).
 
-        if (auto extractSlice = dyn_cast<tensor::ExtractSliceOp>(op))
-        {
-            // First collect dependencies, then add this op (to ensure correct clone order)
-            collectGlueOps(extractSlice.getSource().getDefiningOp(), glueOps);
-            glueOps.insert(op);
-        }
+        createKernelFunction(forallOp, computeCluster, module, symbolTable);
     }
 
-    // Helper: converts static types to dynamic types (e.g., tensor<32xf32> -> tensor<?xf32>)
-    // Only applies the conversion if useDynamicKernelParams is enabled
-    Type makeDynamic(Type type)
+    void createKernelFunction(scf::ForallOp loop, llvm::SetVector<Operation *> &ops, ModuleOp module,
+                              SymbolTable &symbolTable)
     {
-        if (!useDynamicKernelParams)
-            return type;
+        OpBuilder builder(module.getContext());
+        Block *loopBody = loop.getBody();
 
-        if (auto tensorTy = dyn_cast<RankedTensorType>(type))
+        // Determine Inputs and Outputs of the cluster
+        llvm::SetVector<Value> inputs;
+        llvm::SetVector<Value> outputs;
+
+        for (Operation *op : ops)
         {
-            return RankedTensorType::get(SmallVector<int64_t>(tensorTy.getRank(), ShapedType::kDynamic),
-                                         tensorTy.getElementType(), tensorTy.getEncoding());
-        }
-        return type;
-    }
-
-    // --- Deduplication helpers ---
-    bool areAttributesEquivalent(DictionaryAttr a, DictionaryAttr b)
-    {
-        // Ignore attriburtes that dont affect logic, like multivic.worker_core_id
-        auto shouldIgnore = [](StringRef name) {
-            return name == "multivic.worker_core_id" || name == "multivic.target";
-        };
-
-        for (auto namedAttr : a)
-        {
-            if (shouldIgnore(namedAttr.getName()))
-                continue;
-            if (!b.contains(namedAttr.getName()))
-                return false;
-        }
-
-        for (auto namedAttr : b)
-        {
-            if (shouldIgnore(namedAttr.getName()))
-                continue;
-            if (!a.contains(namedAttr.getName()))
-                return false;
-        }
-        return true;
-    }
-
-    // Checks if a set of ops is equivalent to an existing function
-    bool isStructurallyEquivalent(func::FuncOp existingFunc, const llvm::SetVector<Operation *> &candidateOps,
-                                  TypeRange inputTypes, TypeRange outputTypes)
-    {
-        // Check the signature
-        FunctionType fnType = existingFunc.getFunctionType();
-        if (TypeRange(fnType.getInputs()) != inputTypes)
-            return false;
-        if (TypeRange(fnType.getResults()) != outputTypes)
-            return false;
-
-        // Check the body
-        Block &existingBlock = existingFunc.front();
-        auto &existingOps = existingBlock.getOperations();
-
-        auto itExisting = existingOps.begin();
-        auto itCandidate = candidateOps.begin();
-
-        while (itCandidate != candidateOps.end())
-        {
-            Operation *candOp = *itCandidate;
-
-            while (itExisting != existingOps.end() && itExisting->getName() != candOp->getName())
+            // Inputs: Operands defined OUTSIDE the cluster
+            for (Value operand : op->getOperands())
             {
-                ++itExisting;
+                bool definedInCluster = false;
+                if (Operation *defOp = operand.getDefiningOp())
+                {
+                    if (ops.count(defOp))
+                        definedInCluster = true;
+                }
+                // Note: Block arguments of the loop are considered "defined outside"
+                if (!definedInCluster && !inputs.count(operand))
+                {
+                    inputs.insert(operand);
+                }
             }
 
-            if (itExisting == existingOps.end())
-                return false; // Op not found
-
-            Operation *existOp = &*itExisting;
-
-            // Attribute check
-            if (!areAttributesEquivalent(candOp->getAttrDictionary(), existOp->getAttrDictionary()))
-                return false;
-
-            // Note: Candidate has static types, Existing has dynamic types (already converted)
-            if (candOp->getNumResults() != existOp->getNumResults())
-                return false;
-            for (auto [resCand, resExist] : llvm::zip(candOp->getResults(), existOp->getResults()))
+            // Outputs: Results used OUTSIDE the cluster
+            for (Value result : op->getResults())
             {
-                if (makeDynamic(resCand.getType()) != resExist.getType())
-                    return false;
+                for (Operation *user : result.getUsers())
+                {
+                    if (!ops.count(user))
+                    {
+                        outputs.insert(result);
+                        break; // Only need to add once
+                    }
+                }
             }
-
-            ++itExisting;
-            ++itCandidate;
         }
 
-        return true;
+        // Create Function Type
+        SmallVector<Type> inputTypes, outputTypes;
+        for (Value v : inputs)
+            inputTypes.push_back(v.getType());
+        for (Value v : outputs)
+            outputTypes.push_back(v.getType());
+
+        std::string kernelName = (Twine(loop->getParentOfType<func::FuncOp>().getName()) + "_kernel").str();
+
+        FunctionType funcType = builder.getFunctionType(inputTypes, outputTypes);
+        func::FuncOp kernelFunc = builder.create<func::FuncOp>(loop.getLoc(), kernelName, funcType);
+        kernelFunc.setPrivate();
+        kernelFunc->setAttr("multivic.worker_kernel", builder.getUnitAttr());
+        symbolTable.insert(kernelFunc);
+
+        // Iterate over inputs to see if they come from an empty tensor slice
+        for (auto [argIdx, value] : llvm::enumerate(inputs))
+        {
+            bool isScratchpad = false;
+
+            // Check if defined by ExtractSlice
+            if (auto sliceOp = value.getDefiningOp<tensor::ExtractSliceOp>())
+            {
+                // Check if the source of the slice is tensor.empty
+                if (sliceOp.getSource().getDefiningOp<tensor::EmptyOp>())
+                {
+                    isScratchpad = true;
+                }
+            }
+
+            // Also check direct usage of tensor.empty (if not sliced)
+            if (value.getDefiningOp<tensor::EmptyOp>())
+            {
+                isScratchpad = true;
+            }
+
+            if (isScratchpad)
+            {
+                // Add a Unit Attribute to mark this argument
+                kernelFunc.setArgAttr(argIdx, "multivic.access", builder.getStringAttr("temp_var"));
+            }
+        }
+
+        // Move Ops to Kernel Body
+        Block *entryBlock = kernelFunc.addEntryBlock();
+        IRMapping mapping;
+
+        // Map external inputs to function arguments
+        for (auto [argIdx, value] : llvm::enumerate(inputs))
+        {
+            mapping.map(value, entryBlock->getArgument(argIdx));
+        }
+
+        builder.setInsertionPointToStart(entryBlock);
+
+        for (Operation *op : ops)
+        {
+            builder.clone(*op, mapping);
+        }
+
+        // Return the mapped results
+        SmallVector<Value> returnValues;
+        for (Value v : outputs)
+        {
+            returnValues.push_back(mapping.lookup(v));
+        }
+        builder.create<func::ReturnOp>(loop.getLoc(), returnValues);
+
+        // Determine Safe Insertion Point for the Call
+        // The call must be AFTER all inputs are defined.
+        Operation *latestInputDef = nullptr;
+
+        for (Value inp : inputs)
+        {
+            if (Operation *def = inp.getDefiningOp())
+            {
+                // Only care if the definition is inside the loop body we are transforming
+                if (def->getBlock() == loopBody)
+                {
+                    if (!latestInputDef || latestInputDef->isBeforeInBlock(def))
+                    {
+                        latestInputDef = def;
+                    }
+                }
+            }
+        }
+
+        // Set insertion point
+        if (latestInputDef)
+        {
+            builder.setInsertionPointAfter(latestInputDef);
+        }
+        else
+        {
+            // If no inputs are defined in the block (all are block args or from outside),
+            // we can insert at the start, OR (safer) at the position of the first compute op.
+            builder.setInsertionPoint(ops.front());
+        }
+
+        SmallVector<Value> callArgs;
+        for (Value v : inputs)
+            callArgs.push_back(v);
+
+        func::CallOp callOp = builder.create<func::CallOp>(loop.getLoc(), kernelFunc, callArgs);
+
+        // Replace usages of the original results with the call results
+        for (auto [resIdx, originalVal] : llvm::enumerate(outputs))
+        {
+            Value v = originalVal;
+            v.replaceAllUsesWith(callOp.getResult(resIdx));
+        }
+
+        // 5. Cleanup moved ops
+        // We iterate backwards to safely erase
+        for (Operation *op : llvm::reverse(ops))
+        {
+            op->erase();
+        }
     }
 
     void runOnOperation() override
     {
         ModuleOp module = getOperation();
-        MLIRContext *context = &getContext();
         SymbolTable symbolTable(module);
-        generatedKernels.clear();
-        int kernelCounter = 0;
 
-        module.walk([&](func::FuncOp hostFunc) {
-            // Skip already outlined kernels
-            if (hostFunc->hasAttr("multivic.worker_kernel"))
-                return;
-
-            for (Block &block : hostFunc.getBody())
-            {
-                auto it = block.begin();
-                while (it != block.end())
-                {
-                    auto &op = *it;
-
-                    // Check if this op is the start of a cluster
-                    // Check if operation has an assigned worker_core_id
-                    IntegerAttr startCoreId;
-                    if (op.hasAttr("multivic.worker_core_id"))
-                    {
-                        startCoreId = op.getAttrOfType<IntegerAttr>("multivic.worker_core_id");
-                    }
-                    else
-                    {
-                        ++it;
-                        continue;
-                    }
-
-                    // Found the start of a cluster, now gather all ops in this cluster
-                    llvm::SetVector<Operation *> kernelOps;
-
-                    while (it != block.end())
-                    {
-                        // Skip glue ops in terms of adding to kernelOps immediately
-                        // Usually glue ops don't have worker_core_id, but are captured as dependencies later.
-                        if (isGlueOp(&(*it)))
-                        {
-                            ++it;
-                            continue;
-                        }
-
-                        // Check Core ID match
-                        if (auto attr = it->getAttrOfType<IntegerAttr>("multivic.worker_core_id"))
-                        {
-                            if (attr == startCoreId)
-                            {
-                                kernelOps.insert(&(*it));
-                                ++it;
-                                continue;
-                            }
-                        }
-
-                        break;
-                    }
-
-                    // it points to the first op after the cluster
-                    // Outline the kernelOps into a new function and then continue the loop
-
-                    outlineOps(kernelOps, hostFunc, symbolTable, kernelCounter++);
-                }
-            }
-        });
-    }
-
-    void outlineOps(const llvm::SetVector<Operation *> &ops, func::FuncOp hostFunc, SymbolTable &symbolTable,
-                    int kernelId)
-    {
-        if (ops.empty())
-            return;
-
-        Operation *firstOp = ops.front();
-        Location loc = firstOp->getLoc();
-        OpBuilder hostBuilder(firstOp);
-
-        IntegerAttr coreIdAttr = firstOp->getAttrOfType<IntegerAttr>("multivic.worker_core_id");
-
-        // --- Analysis Phase ---
-        llvm::SetVector<Value> inputs;
-        llvm::SetVector<Value> outputs;
-        llvm::SetVector<Operation *> constantsToClone;
-
-        for (Operation *op : ops)
-        {
-            // Identify inputs
-            op->walk([&](Operation *nestedOp) {
-                for (Value v : nestedOp->getOperands())
-                {
-                    Operation *defOp = v.getDefiningOp();
-
-                    if (defOp)
-                    {
-                        if (ops.count(defOp))
-                            continue; // Defined inside cluster
-
-                        // Is defined inside the region of the current op
-                        // (e.g. result of an op inside a linalg.generic block)
-                        // Note: 'op' is the top-level root of this walk.
-                        if (op->isAncestor(defOp))
-                            continue; // Defined inside cluster region
-                    }
-                    else
-                    {
-                        // Check if the block belongs to a region rooted inside 'clusterOp'
-                        Operation *parentOp = v.getParentRegion()->getParentOp();
-                        if (op == parentOp || op->isAncestor(parentOp))
-                        {
-                            continue; // Defined inside cluster region
-                        }
-                    }
-
-                    // If not internal, it is a dependency we must capture
-                    if (isGlueOp(defOp))
-                    {
-                        collectGlueOps(defOp, constantsToClone);
-                    }
-                    else
-                    {
-                        inputs.insert(v);
-                    }
-                }
-            });
-
-            // Identify Outputs
-            for (Value result : op->getResults())
-            {
-                for (Operation *user : result.getUsers())
-                {
-                    // If a user is NOT in the cluster, this result is a Live-Out
-                    if (!ops.count(user))
-                    {
-                        outputs.insert(result);
-                        break; // One external user is enough
-                    }
-                }
-            }
-        }
-
-        // --- Creation Phase ---
-
-        // Prepare Dynamic Signatures
-        SmallVector<Type> inputTypes;
-        for (Value v : inputs)
-        {
-            inputTypes.push_back(makeDynamic(v.getType()));
-        }
-
-        SmallVector<Type> outputTypes;
-        for (Value v : outputs)
-        {
-            outputTypes.push_back(makeDynamic(v.getType()));
-        }
-
-        // Check for existing equivalent kernel
-        func::FuncOp kernelFunc = nullptr;
-        for (auto existing : generatedKernels)
-        {
-            if (isStructurallyEquivalent(existing, ops, inputTypes, outputTypes))
-            {
-                kernelFunc = existing;
-                break;
-            }
-        }
-
-        // Create function (if not reused)
-        if (!kernelFunc)
-        {
-            std::string name = (hostFunc.getName() + "_worker_kernel_" + std::to_string(kernelId)).str();
-            auto funcType = hostBuilder.getFunctionType(inputTypes, outputTypes);
-
-            OpBuilder moduleBuilder(hostFunc);
-            kernelFunc = moduleBuilder.create<func::FuncOp>(loc, name, funcType);
-            kernelFunc->setAttr("multivic.worker_kernel", hostBuilder.getUnitAttr());
-            // kernelFunc->setAttr("llvm.bareptr", hostBuilder.getUnitAttr());
-            kernelFunc.setPrivate();
-            symbolTable.insert(kernelFunc);
-
-            // Implementation phase
-            Block *entryBlock = kernelFunc.addEntryBlock();
-            OpBuilder kernelBuilder = OpBuilder::atBlockEnd(entryBlock);
-            IRMapping mapper;
-
-            // Map inputs to block args
-            int argIdx = 0;
-            for (Value v : inputs)
-            {
-                mapper.map(v, entryBlock->getArgument(argIdx++));
-            }
-
-            // Clone constants
-            for (Operation *cOp : constantsToClone)
-            {
-                Operation *cloned = kernelBuilder.clone(*cOp, mapper);
-                mapper.map(cOp->getResult(0), cloned->getResult(0));
-            }
-
-            // Clone operations
-            for (Operation *op : ops)
-            {
-                Operation *cloned = kernelBuilder.clone(*op, mapper);
-
-                // Remove Core ID from generic kernel body
-                cloned->removeAttr("multivic.worker_core_id");
-
-                // Dynamic Results (only if using dynamic params)
-                if (useDynamicKernelParams)
-                {
-                    for (Value result : cloned->getResults())
-                    {
-                        if (auto tensorType = dyn_cast<RankedTensorType>(result.getType()))
-                        {
-                            result.setType(makeDynamic(tensorType));
-                        }
-                    }
-                }
-            }
-
-            // Create return
-            SmallVector<Value> returns;
-            for (Value out : outputs)
-            {
-                returns.push_back(mapper.lookup(out));
-            }
-            kernelBuilder.create<func::ReturnOp>(loc, returns);
-
-            generatedKernels.push_back(kernelFunc);
-        }
-
-        // --- Call generation phase ---
-        // Cast static host inputs to dynamic kernel inputs (only if using dynamic params)
-        SmallVector<Value> castedInputs;
-        for (auto [input, targetType] : llvm::zip(inputs, inputTypes))
-        {
-            if (useDynamicKernelParams && input.getType() != targetType)
-            {
-                Value cast = hostBuilder.create<tensor::CastOp>(loc, targetType, input);
-                castedInputs.push_back(cast);
-            }
-            else
-            {
-                castedInputs.push_back(input);
-            }
-        }
-
-        auto callOp = hostBuilder.create<func::CallOp>(loc, kernelFunc, castedInputs);
-
-        // Attach worker_core_id to call
-        if (coreIdAttr)
-        {
-            callOp->setAttr("multivic.worker_core_id", coreIdAttr);
-        }
-
-        // Cast dynamic outputs to static shapes (only if using dynamic params)
-        auto outputIt = outputs.begin();
-        for (Value dynResult : callOp.getResults())
-        {
-            Value originalResults = *outputIt++;
-
-            if (useDynamicKernelParams && dynResult.getType() != originalResults.getType())
-            {
-                Value castBack = hostBuilder.create<tensor::CastOp>(loc, originalResults.getType(), dynResult);
-                // Replace all uses of the original result with the casted value
-                originalResults.replaceAllUsesWith(castBack);
-            }
-            else
-            {
-                // Types match, just replace uses directly
-                originalResults.replaceAllUsesWith(dynResult);
-            }
-        }
-
-        // Erase original ops (in reverse order to avoid use-def issues)
-        auto reversedOps = llvm::reverse(ops);
-        for (Operation *op : reversedOps)
-        {
-            op->erase();
-        }
+        // We iterate over scf.forall loops
+        module.walk([&](scf::ForallOp forallOp) { extractKernelsFromLoop(forallOp, module, symbolTable); });
     }
 };
 } // anonymous namespace
@@ -472,11 +260,6 @@ namespace mlir
 {
 namespace multivic
 {
-
-std::unique_ptr<Pass> createMarkWorkerCoreComputationsPass()
-{
-    return std::make_unique<MarkWorkerCoreComputationsPass>();
-}
 
 std::unique_ptr<Pass> createOutlineWorkerCoreComputationsPass()
 {

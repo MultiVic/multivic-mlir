@@ -3,17 +3,6 @@
 
 include "mlir/Pass/PassBase.td"
 
-def MarkWorkerCoreComputations : Pass<"mark-worker-core-computations", "::mlir::func::FuncOp"> {
-  let summary = "Mark Linalg ops that should run on the worker core.";
-  let description = [{
-    Marks Linalg operations that are to be executed on the Worker Core.
-  }];
-
-  let constructor = "::mlir::multivic::createMarkWorkerCoreComputationsPass()";
-
-  let dependentDialects = ["::mlir::linalg::LinalgDialect"];
-}
-
 def OutlineWorkerCoreComputations : Pass<"outline-worker-core-computations", "::mlir::ModuleOp"> {
   let summary = "Outline worker core computations into separate functions.";
   let description = [{
@@ -25,7 +14,7 @@ def OutlineWorkerCoreComputations : Pass<"outline-worker-core-computations", "::
   let dependentDialects = ["::mlir::func::FuncDialect"];
 
   let options = [
-    Option<"useDynamicKernelParams", "use-dynamic-kernel-params", "bool", "true", "Make kernel parameter types dynamic to allow more reuse">
+      Option<"useDynamicKernelParams", "use-dynamic-kernel-params", "bool", "true", "Make kernel parameter types dynamic to allow more reuse">
   ];
 }
 
@@ -136,7 +125,6 @@ def TileAndFuseLinalg : Pass<"tile-and-fuse-linalg", "::mlir::func::FuncOp"> {
   let dependentDialects = ["::mlir::linalg::LinalgDialect"];
 
   let options = [
-    Option<"numCores", "num-cores", "unsigned", "2", "Number of cores to distribute computations to">,
     Option<"maxTileSize", "max-tile-size", "unsigned", "64", "Maximum tile size along the tiling dimension">,
   ];
 }
@@ -166,6 +154,20 @@ def DecomposeStridedCopies : Pass<"decompose-strided-copies", "::mlir::func::Fun
 
   let constructor = "::mlir::multivic::createDecomposeStridedCopiesPass()";
   let dependentDialects = ["::mlir::memref::MemRefDialect", "::mlir::scf::SCFDialect", "::mlir::arith::ArithDialect"];
+}
+
+def LinearizeAndUnrollLoops : Pass<"linearize-and-unroll-loops", "::mlir::ModuleOp"> {
+  let summary = "Linearize multi-dimensional loops and unroll them by the number of worker cores.";
+  let description = [{
+    Linearizes multi-dimensional loops into single-dimensional loops and unrolls them
+    by the specified number of worker cores to enable parallel execution across cores.
+  }];  
+
+  let constructor = "::mlir::multivic::createLinearizeAndUnrollLoopsPass()";
+  let options = [
+          Option<"numCores", "num-cores", "unsigned", "2", "Number of cores to distribute computations to">,
+  ];
+
 }
 
 

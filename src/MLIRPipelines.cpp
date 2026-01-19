@@ -42,11 +42,14 @@ void MLIRPipelines::applyMLIRPipelineWithSplit(mlir::OwningOpRef<mlir::ModuleOp>
         "cse,"
         "func.func(stablehlo-legalize-to-linalg),"
         "func.func(linalg-fuse-elementwise-ops),"
-        "func.func(tile-and-fuse-linalg{num-cores=" +
-        std::to_string(hwConfig.workerCoreCount) + " max-tile-size=" + std::to_string(maxTileSize) +
+        "func.func(tile-and-fuse-linalg{max-tile-size=" +
+        std::to_string(maxTileSize) +
         "}),"
         "outline-worker-core-computations{use-dynamic-kernel-params=false},"
         "canonicalize,"
+        "linearize-and-unroll-loops{num-cores=" +
+        std::to_string(hwConfig.workerCoreCount) +
+        "},"
         "one-shot-bufferize{bufferize-function-boundaries},"
         "drop-equivalent-buffer-results,"
         "buffer-results-to-out-params{hoist-static-allocs=true}," // Important to run this before the
