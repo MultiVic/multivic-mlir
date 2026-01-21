@@ -43,13 +43,17 @@ void MLIRPipelines::applyMLIRPipelineWithSplit(mlir::OwningOpRef<mlir::ModuleOp>
                               "func.func(linalg-fuse-elementwise-ops),"
                               "canonicalize,"
                               "func.func(tile-and-fuse-linalg{tile-size=" +
-                              std::to_string(tileSize) + " num-cores=" + std::to_string(hwConfig.workerCoreCount) +
+                              std::to_string(tileSize) +
                               "}),"
                               "canonicalize,"
                               "cse,"
                               "custom-bufferization,"
-                              "outline-worker-core-computations";
-    // TODO unroll and assign core ids
+                              "outline-worker-core-computations,"
+                              "canonicalize,"
+                              "linearize-and-unroll-loops{num-cores=" +
+                              std::to_string(hwConfig.workerCoreCount) +
+                              "},"
+                              "canonicalize";
     // "infer-kernel-access-attributes,"
     // "insert-explicit-data-movements,"
     // "func.func(bubble-up-kernel-calls),"
