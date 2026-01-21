@@ -126,6 +126,8 @@ def TileAndFuseLinalg : Pass<"tile-and-fuse-linalg", "::mlir::func::FuncOp"> {
 
   let options = [
     Option<"tileSize", "tile-size", "unsigned", "64", "Maximum tile size along the tiling dimension">,
+    Option<"numCores", "num-cores", "unsigned", "2", "Number of cores to distribute computations to">,
+
   ];
 }
 
@@ -167,8 +169,16 @@ def LinearizeAndUnrollLoops : Pass<"linearize-and-unroll-loops", "::mlir::Module
   let options = [
           Option<"numCores", "num-cores", "unsigned", "2", "Number of cores to distribute computations to">,
   ];
-
 }
 
+def CustomBufferization : Pass<"custom-bufferization", "::mlir::ModuleOp"> {
+  let summary = "Apply custom bufferization strategies for multivic.";
+  let description = [{
+    Applies custom bufferization strategies tailored for the multivic architecture,
+    optimizing memory usage and data movement between different memory hierarchies.
+  }];
+
+  let constructor = "::mlir::multivic::createCustomBufferizationPass()";
+}
 
 #endif // MULTIVIC_TRANSFORMS_PASSES_TD

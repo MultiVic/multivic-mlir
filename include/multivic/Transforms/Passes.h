@@ -11,6 +11,7 @@ namespace mlir::multivic
 #define GEN_PASS_DECL
 #include "multivic/Transforms/Passes.h.inc"
 
+std::unique_ptr<Pass> createCustomBufferizationPass();
 std::unique_ptr<Pass> createOutlineWorkerCoreComputationsPass();
 std::unique_ptr<Pass> createLinearizeAndUnrollLoopsPass();
 std::unique_ptr<Pass> createInsertExplicitDataMovementsPass();
