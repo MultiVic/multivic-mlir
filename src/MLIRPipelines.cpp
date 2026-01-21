@@ -47,8 +47,9 @@ void MLIRPipelines::applyMLIRPipelineWithSplit(mlir::OwningOpRef<mlir::ModuleOp>
                               "}),"
                               "canonicalize,"
                               "cse,"
-                              "custom-bufferization";
-    // TODO outline and unroll
+                              "custom-bufferization,"
+                              "outline-worker-core-computations";
+    // TODO unroll and assign core ids
     // "infer-kernel-access-attributes,"
     // "insert-explicit-data-movements,"
     // "func.func(bubble-up-kernel-calls),"
