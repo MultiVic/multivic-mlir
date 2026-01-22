@@ -62,7 +62,7 @@ void MLIRPipelines::applyMLIRPipelineWithSplit(mlir::OwningOpRef<mlir::ModuleOp>
                               // "remove-redundant-copies,"
                               "assign-kernel-ids,"
                               // "func.func(decompose-strided-copies),"
-                              // "func.func(expand-strided-metadata),"
+                              "func.func(expand-strided-metadata),"
                               "split-module";
 
     // Parse pipeline

@@ -63,16 +63,33 @@ struct AllocSPMOpLowering : public ConvertOpToLLVMPattern<multivic::AllocSPMOp>
         LLVM::ConstantOp coreId =
             rewriter.create<LLVM::ConstantOp>(loc, int16Type, op->getAttrOfType<IntegerAttr>("worker_core_id"));
         LLVM::LLVMFuncOp allocFunc = getOrInsertFunc(op, "alloc_spm", voidPtrType, {indexType, int16Type}, rewriter);
+        Value rawPtr = rewriter.create<LLVM::CallOp>(loc, allocFunc, ValueRange{sizeValue, coreId}).getResult();
 
-        Value allocatedPtr = rewriter.create<LLVM::CallOp>(loc, allocFunc, ValueRange{sizeValue, coreId}).getResult();
+        // Address Space cast (ptr -> ptr)
+        unsigned memSpace = 0;
+        if (auto attr = memRefType.getMemorySpace())
+        {
+            if (auto intAttr = dyn_cast<IntegerAttr>(attr))
+            {
+                memSpace = intAttr.getInt();
+            }
+        }
+
+        Value castedPtr = rawPtr;
+        if (memSpace != 0)
+        {
+            Type targetPtrType = LLVM::LLVMPointerType::get(getContext(), memSpace);
+            castedPtr = rewriter.create<LLVM::AddrSpaceCastOp>(loc, targetPtrType, rawPtr);
+        }
+
         // Construct LLVM MemRef Descriptor
         Type llvmDescType = typeConverter->convertType(memRefType);
         if (!llvmDescType)
             return failure();
 
         MemRefDescriptor descriptor = MemRefDescriptor::poison(rewriter, loc, llvmDescType);
-        descriptor.setAllocatedPtr(rewriter, loc, allocatedPtr);
-        descriptor.setAlignedPtr(rewriter, loc, allocatedPtr);
+        descriptor.setAllocatedPtr(rewriter, loc, castedPtr);
+        descriptor.setAlignedPtr(rewriter, loc, castedPtr);
         descriptor.setConstantOffset(rewriter, loc, 0);
 
         // Set sizes and strides
@@ -106,8 +123,15 @@ struct DeallocSPMOpLowering : public ConvertOpToLLVMPattern<multivic::DeallocSPM
 
         // Prepare function signature for "void free_spm(void *ptr)"
         Type voidType = LLVM::LLVMVoidType::get(getContext());
-        Type voidPtrType = LLVM::LLVMPointerType::get(getContext());
+        Type voidPtrType = LLVM::LLVMPointerType::get(getContext()); // Memory space 0
         Type int16Type = IntegerType::get(getContext(), 16);
+
+        Value rawPtr = allocatedPtr;
+        if (allocatedPtr.getType() != voidPtrType)
+        {
+            // Cast to void pointer if necessary
+            rawPtr = rewriter.create<LLVM::AddrSpaceCastOp>(loc, voidPtrType, allocatedPtr);
+        }
 
         // Insert or get the function symbol
         LLVM::LLVMFuncOp freeFunc = getOrInsertFunc(op, "free_spm", voidType, {voidPtrType, int16Type}, rewriter);
@@ -115,7 +139,7 @@ struct DeallocSPMOpLowering : public ConvertOpToLLVMPattern<multivic::DeallocSPM
         LLVM::ConstantOp coreId =
             rewriter.create<LLVM::ConstantOp>(loc, int16Type, op->getAttrOfType<IntegerAttr>("worker_core_id"));
         // Call the function
-        rewriter.create<LLVM::CallOp>(loc, freeFunc, ValueRange{allocatedPtr, coreId});
+        rewriter.create<LLVM::CallOp>(loc, freeFunc, ValueRange{rawPtr, coreId});
         // Erase the original operation
         rewriter.eraseOp(op);
 
