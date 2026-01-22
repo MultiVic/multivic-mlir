@@ -18,6 +18,35 @@ struct OutlineWorkerCoreComputationsPass
     using Base = multivic::impl::OutlineWorkerCoreComputationsBase<OutlineWorkerCoreComputationsPass>;
     using Base::Base;
 
+    static bool areEquivalent(Value a, Value b)
+    {
+        if (a == b)
+            return true;
+
+        auto subA = a.getDefiningOp<memref::SubViewOp>();
+        auto subB = b.getDefiningOp<memref::SubViewOp>();
+
+        // We only merge SubViews. Other ops might have side effects or be complex.
+        if (!subA || !subB)
+            return false;
+
+        // 1. Check Source (must come from same buffer)
+        if (subA.getSource() != subB.getSource())
+            return false;
+
+        // 2. Check Static/Dynamic Offsets, Sizes, Strides
+        // getMixedX returns a vector of OpFoldResult (either Attribute or Value)
+        // This handles both static constants and dynamic SSA value equivalence.
+        if (subA.getMixedOffsets() != subB.getMixedOffsets())
+            return false;
+        if (subA.getMixedSizes() != subB.getMixedSizes())
+            return false;
+        if (subA.getMixedStrides() != subB.getMixedStrides())
+            return false;
+
+        return true;
+    }
+
     void identifyOpsToMove(Block *block, Operation *yieldOp, llvm::SetVector<Operation *> &opsToMove,
                            llvm::SetVector<Operation *> &opsToStay)
     {
@@ -32,7 +61,7 @@ struct OutlineWorkerCoreComputationsPass
 
             // Policy: Keep View/Shape logic on Management Core to produce "Tiles".
             //
-            if (isa<memref::SubViewOp, memref::CastOp>(op))
+            if (isa<memref::SubViewOp, memref::CastOp, memref::AllocOp>(op))
             {
                 opsToStay.insert(&op);
             }
@@ -74,9 +103,10 @@ struct OutlineWorkerCoreComputationsPass
         }
     }
 
-    llvm::SetVector<Value> identifyCaptures(const llvm::SetVector<Operation *> &opsToMove, Block *bodyBlock)
+    llvm::SetVector<Value> identifyCaptures(const llvm::SetVector<Operation *> &opsToMove, Block *bodyBlock,
+                                            DenseMap<Value, Value> &captureMap)
     {
-        llvm::SetVector<Value> captures;
+        llvm::SetVector<Value> uniqueCaptures;
 
         // Helper: Returns true if value 'v' is produced by one of the ops we are moving.
         auto isDefinedInside = [&](Value v) -> bool {
@@ -106,7 +136,8 @@ struct OutlineWorkerCoreComputationsPass
             return false;
         };
 
-        //
+        // Capture collection
+        llvm::SetVector<Value> rawCaptures;
         for (Operation *op : opsToMove)
         {
             op->walk([&](Operation *nestedOp) {
@@ -114,23 +145,59 @@ struct OutlineWorkerCoreComputationsPass
                 {
                     if (!isDefinedInside(operand))
                     {
-                        captures.insert(operand);
+                        rawCaptures.insert(operand);
                     }
                 }
             });
         }
 
-        return captures;
+        // Collect all "Raw" Captures first
+        for (Operation *op : opsToMove)
+        {
+            op->walk([&](Operation *nestedOp) {
+                for (Value operand : nestedOp->getOperands())
+                {
+                    if (!isDefinedInside(operand))
+                    {
+                        // Deduplication Check
+                        Value canonical = nullptr;
+
+                        // Check against existing unique captures
+                        for (Value existing : uniqueCaptures)
+                        {
+                            if (areEquivalent(operand, existing))
+                            {
+                                canonical = existing;
+                                break;
+                            }
+                        }
+
+                        // If no equivalent found, this is a new unique capture
+                        if (!canonical)
+                        {
+                            canonical = operand;
+                            uniqueCaptures.insert(canonical);
+                        }
+
+                        // Record the mapping: This operand -> Canonical Capture
+                        captureMap[operand] = canonical;
+                    }
+                }
+            });
+        }
+
+        return uniqueCaptures;
     }
 
-    func::FuncOp createKernelFunction(ModuleOp module, StringRef funcName, const llvm::SetVector<Value> &captures,
+    func::FuncOp createKernelFunction(ModuleOp module, StringRef funcName, const llvm::SetVector<Value> &uniqueCaptures,
+                                      const DenseMap<Value, Value> &captureMap,
                                       const llvm::SetVector<Operation *> &opsToMove)
     {
         OpBuilder builder(module.getContext());
 
         // 1. Define Signature
         SmallVector<Type> argTypes;
-        for (Value v : captures)
+        for (Value v : uniqueCaptures)
             argTypes.push_back(v.getType());
 
         // 2. Insert Function
@@ -145,9 +212,24 @@ struct OutlineWorkerCoreComputationsPass
         Block *entryBlock = kernelFunc.addEntryBlock();
         IRMapping mapping;
 
-        for (auto [capture, arg] : llvm::zip(captures, entryBlock->getArguments()))
+        // 4. Map Canonical Captures to Block Arguments
+        // We map the *Unique Value* to the *Kernel Argument*
+        int argIdx = 0;
+        for (Value unique : uniqueCaptures)
         {
-            mapping.map(capture, arg);
+            mapping.map(unique, entryBlock->getArgument(argIdx++));
+        }
+
+        // 5. Map Redundant Captures
+        // Now we check the captureMap. If 'Value B' maps to 'Value A',
+        // we must ensure 'Value B' in the IRMapping points to the SAME argument as 'Value A'.
+        for (auto const &[raw, canonical] : captureMap)
+        {
+            if (raw != canonical)
+            {
+                // "raw" should map to the same new value that "canonical" maps to
+                mapping.map(raw, mapping.lookup(canonical));
+            }
         }
 
         builder.setInsertionPointToEnd(entryBlock);
@@ -155,6 +237,15 @@ struct OutlineWorkerCoreComputationsPass
         {
             builder.clone(*op, mapping);
         }
+
+        // 6. Cleanup: Remove self-copies (Would also be removed by canonicalize pass)
+        // Merging arguments often creates 'memref.copy %arg0, %arg0'. Remove them.
+        entryBlock->walk([&](memref::CopyOp copy) {
+            if (copy.getSource() == copy.getTarget())
+            {
+                copy.erase();
+            }
+        });
 
         // Kernels return void (side effects via memref)
         builder.create<func::ReturnOp>(module.getLoc());
@@ -239,11 +330,12 @@ struct OutlineWorkerCoreComputationsPass
             identifyOpsToMove(bodyBlock, yieldOp, opsToMove, opsToStay);
 
             // Phase 2: Capture
-            llvm::SetVector<Value> captures = identifyCaptures(opsToMove, bodyBlock);
+            DenseMap<Value, Value> captureMap;
+            llvm::SetVector<Value> captures = identifyCaptures(opsToMove, bodyBlock, captureMap);
 
             // Phase 3: Create Kernel
             std::string funcName = "worker_kernel_" + std::to_string(kernelId++);
-            func::FuncOp kernelFunc = createKernelFunction(module, funcName, captures, opsToMove);
+            func::FuncOp kernelFunc = createKernelFunction(module, funcName, captures, captureMap, opsToMove);
             kernelFunc->setAttr("multivic.worker_kernel", builder.getUnitAttr());
 
             // Phase 4: Replace
