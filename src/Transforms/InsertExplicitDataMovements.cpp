@@ -47,7 +47,8 @@ struct InsertExplicitDataMovementsPass
                 {
                     // Change memory space to Worker Memory (1)
                     auto newType = MemRefType::get(
-                        memRefType.getShape(), memRefType.getElementType(), memRefType.getLayout(),
+                        memRefType.getShape(), memRefType.getElementType(),
+                        MemRefLayoutAttrInterface(), // Dense layout (default strides), assuming this for tiles
                         IntegerAttr::get(IntegerType::get(module.getContext(), 32), workerCoreMemorySpaceId));
                     newArgTypes.push_back(newType);
                 }
@@ -115,9 +116,10 @@ struct InsertExplicitDataMovementsPass
                 auto hostMemType = cast<MemRefType>(hostArg.getType());
 
                 // Define SPM Type
-                auto spmType =
-                    MemRefType::get(hostMemType.getShape(), hostMemType.getElementType(), hostMemType.getLayout(),
-                                    builder.getI32IntegerAttr(workerCoreMemorySpaceId));
+                auto spmType = MemRefType::get(
+                    hostMemType.getShape(), hostMemType.getElementType(),
+                    MemRefLayoutAttrInterface(), // Dense layout (default strides), assuming this for tiles
+                    builder.getI32IntegerAttr(workerCoreMemorySpaceId));
 
                 // A. Alloc SPM (multivic.alloc_spm)
                 // ---------------------------------------------------------
