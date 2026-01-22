@@ -1,6 +1,8 @@
 #include "multivic/Transforms/Passes.h"
 
+#include "mlir/Dialect/Affine/IR/AffineOps.h"
 #include "mlir/Dialect/SCF/IR/SCF.h"
+#include "mlir/IR/AffineExpr.h"
 
 namespace mlir::multivic
 {
@@ -45,6 +47,64 @@ struct OutlineWorkerCoreComputationsPass
             return false;
 
         return true;
+    }
+
+    static Type refineToStaticType(Value val)
+    {
+        Type type = val.getType();
+        auto memRefType = dyn_cast<MemRefType>(val.getType());
+        if (!memRefType || memRefType.hasStaticShape())
+            return type;
+
+        // We only try to fix SubViews for now
+        auto subView = val.getDefiningOp<memref::SubViewOp>();
+        if (!subView)
+            return type;
+
+        // Try to infer constant sizes from the SubView
+        SmallVector<int64_t> staticShape;
+        for (OpFoldResult size : subView.getMixedSizes())
+        {
+            if (auto attr = dyn_cast<Attribute>(size))
+            {
+                // It is already a constant attribute
+                staticShape.push_back(cast<IntegerAttr>(attr).getInt());
+            }
+            else if (auto value = dyn_cast<Value>(size))
+            {
+                // It is an SSA Value (likely affine.min). Try to crack it.
+                // We specifically look for the pattern: affine.min(constant_map)
+                IntegerAttr constVal;
+                auto defOp = value.getDefiningOp();
+
+                // Check if it's an affine.min with a constant upper bound
+                // TODO Implement support for edgecases, where the output can not be evenly tiled and we have some
+                // remainder. This is a heuristic: If the map is (d0) -> (d0, 18), the result max is 18. But since we
+                // know we have padding, we assume the "Tile Size" is the intended static size.
+                if (auto minOp = dyn_cast_or_null<affine::AffineMinOp>(defOp))
+                {
+                    // Heuristic: The Tiling pass usually puts the Tile Size as the last result of the map
+                    // e.g. (d0) -> (-d0 + 34, 18). We want 18.
+                    auto map = minOp.getAffineMap();
+                    if (map.getNumResults() > 0)
+                    {
+                        auto lastExpr = map.getResult(map.getNumResults() - 1);
+                        if (auto constExpr = dyn_cast<AffineConstantExpr>(lastExpr))
+                        {
+                            staticShape.push_back(constExpr.getValue());
+                            continue;
+                        }
+                    }
+                }
+
+                // If we can't analyze it, keep it dynamic
+                staticShape.push_back(ShapedType::kDynamic);
+            }
+        }
+
+        // Return new type with inferred static shape
+        return MemRefType::get(staticShape, memRefType.getElementType(), memRefType.getLayout(),
+                               memRefType.getMemorySpace());
     }
 
     void identifyOpsToMove(Block *block, Operation *yieldOp, llvm::SetVector<Operation *> &opsToMove,
@@ -198,7 +258,7 @@ struct OutlineWorkerCoreComputationsPass
         // 1. Define Signature
         SmallVector<Type> argTypes;
         for (Value v : uniqueCaptures)
-            argTypes.push_back(v.getType());
+            argTypes.push_back(refineToStaticType(v));
 
         // 2. Insert Function
         OpBuilder::InsertionGuard guard(builder);
@@ -291,8 +351,27 @@ struct OutlineWorkerCoreComputationsPass
                 builder.setInsertionPoint(yieldOp);
         }
 
+        SmallVector<Value> callArgs;
+        FunctionType kernelType = kernelFunc.getFunctionType();
+
+        for (auto [i, capture] : llvm::enumerate(captures))
+        {
+            Type requiredType = kernelType.getInput(i);
+
+            if (capture.getType() != requiredType)
+            {
+                // Cast dynamic subview -> static arg type
+                Value cast = builder.create<memref::CastOp>(block->getParentOp()->getLoc(), requiredType, capture);
+                callArgs.push_back(cast);
+            }
+            else
+            {
+                callArgs.push_back(capture);
+            }
+        }
+
         // 2. Create Call
-        builder.create<func::CallOp>(block->getParentOp()->getLoc(), kernelFunc, captures.getArrayRef());
+        builder.create<func::CallOp>(block->getParentOp()->getLoc(), kernelFunc, callArgs);
 
         // 3. Erase Old Ops (Reverse Order)
         // We take the vector to iterate in reverse safely
