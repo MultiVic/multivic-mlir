@@ -53,8 +53,8 @@ void MLIRPipelines::applyMLIRPipelineWithSplit(mlir::OwningOpRef<mlir::ModuleOp>
                               "linearize-and-unroll-loops{num-cores=" +
                               std::to_string(hwConfig.workerCoreCount) +
                               "},"
-                              "canonicalize";
-    // "infer-kernel-access-attributes,"
+                              "canonicalize,"
+                              "infer-kernel-access-attributes";
     // "insert-explicit-data-movements,"
     // "func.func(bubble-up-kernel-calls),"
     // "canonicalize,"
