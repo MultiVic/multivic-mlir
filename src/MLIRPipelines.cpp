@@ -38,32 +38,37 @@ void MLIRPipelines::applyMLIRPipelineWithSplit(mlir::OwningOpRef<mlir::ModuleOp>
     // Hard-coded tileSize for 2D tiling
     const uint32_t tileSize = 16;
 
-    std::string pipelineStr = "cse,"
-                              "func.func(stablehlo-legalize-to-linalg),"
-                              "func.func(linalg-fuse-elementwise-ops),"
-                              "canonicalize,"
-                              "func.func(tile-and-fuse-linalg{tile-size=" +
-                              std::to_string(tileSize) +
-                              "}),"
-                              "canonicalize,"
-                              "cse,"
-                              "custom-bufferization,"
-                              "outline-worker-core-computations,"
-                              "canonicalize,"
-                              "linearize-and-unroll-loops{num-cores=" +
-                              std::to_string(hwConfig.workerCoreCount) +
-                              "},"
-                              "canonicalize,"
-                              "infer-kernel-access-attributes,"
-                              "insert-explicit-data-movements,"
-                              "canonicalize,"
-                              "func.func(bubble-up-kernel-calls),"
-                              "canonicalize,"
-                              // "remove-redundant-copies,"
-                              "assign-kernel-ids,"
-                              // "func.func(decompose-strided-copies),"
-                              "func.func(expand-strided-metadata),"
-                              "split-module";
+    std::string pipelineStr =
+        "cse,"
+        "func.func(stablehlo-legalize-to-linalg),"
+        "func.func(linalg-fuse-elementwise-ops),"
+        "canonicalize,"
+        "func.func(tile-and-fuse-linalg{tile-size=" +
+        std::to_string(tileSize) +
+        "}),"
+        "canonicalize,"
+        "cse,"
+        "custom-bufferization,"
+        "buffer-results-to-out-params{hoist-static-allocs=true}," // Important to run this before the
+                                                                  // insert-explicit-data-movements pass (to
+                                                                  // insert copies around the out params)
+
+        "outline-worker-core-computations,"
+        "canonicalize,"
+        "linearize-and-unroll-loops{num-cores=" +
+        std::to_string(hwConfig.workerCoreCount) +
+        "},"
+        "canonicalize,"
+        "infer-kernel-access-attributes,"
+        "insert-explicit-data-movements,"
+        "canonicalize,"
+        // "func.func(bubble-up-kernel-calls),"
+        "canonicalize,"
+        // "remove-redundant-copies,"
+        "assign-kernel-ids,"
+        // "func.func(decompose-strided-copies),"
+        "func.func(expand-strided-metadata),"
+        "split-module";
 
     // Parse pipeline
     if (mlir::failed(mlir::parsePassPipeline(pipelineStr, pm)))
