@@ -54,15 +54,16 @@ void MLIRPipelines::applyMLIRPipelineWithSplit(mlir::OwningOpRef<mlir::ModuleOp>
                               std::to_string(hwConfig.workerCoreCount) +
                               "},"
                               "canonicalize,"
-                              "infer-kernel-access-attributes";
-    // "insert-explicit-data-movements,"
-    // "func.func(bubble-up-kernel-calls),"
-    // "canonicalize,"
-    // "remove-redundant-copies,"
-    // "assign-kernel-ids,"
-    // "func.func(decompose-strided-copies),"
-    // "func.func(expand-strided-metadata),"
-    // "split-module";
+                              "infer-kernel-access-attributes,"
+                              "insert-explicit-data-movements,"
+                              "canonicalize,"
+                              "func.func(bubble-up-kernel-calls),"
+                              "canonicalize,"
+                              // "remove-redundant-copies,"
+                              "assign-kernel-ids,"
+                              // "func.func(decompose-strided-copies),"
+                              // "func.func(expand-strided-metadata),"
+                              "split-module";
 
     // Parse pipeline
     if (mlir::failed(mlir::parsePassPipeline(pipelineStr, pm)))

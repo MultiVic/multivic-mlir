@@ -27,188 +27,166 @@ struct InsertExplicitDataMovementsPass
     using Base = multivic::impl::InsertExplicitDataMovementsBase<InsertExplicitDataMovementsPass>;
     using Base::Base;
 
-    struct CoreResources
+    const int managementCoreMemorySpaceId = 0;
+    const int workerCoreMemorySpaceId = 1;
+
+    // Update the signatures of kernel functions, so that memrefs are in memory space of the worker cores.
+    // Memory space 0: Management core, memory space 1 Worker cores
+    // All worker cores use the same memory space, even though they are separate in hardware. Otherwise we would need
+    // different kernel functions for each core, because the kernel function signatures becomes incompatible.
+    void updateKernelSignatures(ModuleOp module)
     {
-        SmallVector<Value> spmBuffers;
-    };
+        module.walk([&](func::FuncOp funcOp) {
+            if (!funcOp->hasAttr("multivic.worker_kernel"))
+                return;
+
+            SmallVector<Type> newArgTypes;
+            for (Type argType : funcOp.getArgumentTypes())
+            {
+                if (auto memRefType = dyn_cast<MemRefType>(argType))
+                {
+                    // Change memory space to Worker Memory (1)
+                    auto newType = MemRefType::get(
+                        memRefType.getShape(), memRefType.getElementType(), memRefType.getLayout(),
+                        IntegerAttr::get(IntegerType::get(module.getContext(), 32), workerCoreMemorySpaceId));
+                    newArgTypes.push_back(newType);
+                }
+                else
+                {
+                    newArgTypes.push_back(argType);
+                }
+            }
+
+            auto newFuncType = FunctionType::get(module.getContext(), newArgTypes, funcOp.getResultTypes());
+            funcOp.setType(newFuncType);
+
+            Block &entryBlock = funcOp.front();
+            for (unsigned i = 0; i < entryBlock.getNumArguments(); ++i)
+            {
+                entryBlock.getArgument(i).setType(newArgTypes[i]);
+            }
+        });
+    }
+
+    void transformCallSites(ModuleOp module)
+    {
+        OpBuilder builder(module.getContext());
+
+        SmallVector<func::CallOp> callsToTransform;
+        module.walk([&](func::CallOp callOp) {
+            auto callee = module.lookupSymbol<func::FuncOp>(callOp.getCallee());
+            if (callee && callee->hasAttr("multivic.worker_kernel"))
+            {
+                callsToTransform.push_back(callOp);
+            }
+        });
+
+        for (func::CallOp callOp : callsToTransform)
+        {
+            func::FuncOp callee = module.lookupSymbol<func::FuncOp>(callOp.getCallee());
+            builder.setInsertionPoint(callOp);
+
+            // 1. Get Worker Core ID
+            // Default to 0 if missing (should not happen with correct pipeline)
+            int64_t coreIdVal = 0;
+            if (auto attr = callOp->getAttrOfType<IntegerAttr>("multivic.worker_core_id"))
+            {
+                coreIdVal = attr.getInt();
+            }
+            IntegerAttr coreIdAttr = builder.getI64IntegerAttr(coreIdVal);
+
+            SmallVector<Value> newOperands;
+            SmallVector<Value> spmBuffersToDealloc;
+            SmallVector<std::pair<Value, Value>> copyOutPairs; // {Src(SPM), Dst(Host)}
+
+            for (unsigned i = 0; i < callOp.getNumOperands(); ++i)
+            {
+                Value hostArg = callOp.getOperand(i);
+
+                StringAttr accessAttr = callee.getArgAttrOfType<StringAttr>(i, "multivic.access");
+                StringRef accessMode = accessAttr ? accessAttr.getValue() : "read";
+
+                if (!isa<MemRefType>(hostArg.getType()))
+                {
+                    newOperands.push_back(hostArg);
+                    continue;
+                }
+
+                auto hostMemType = cast<MemRefType>(hostArg.getType());
+
+                // Define SPM Type
+                auto spmType =
+                    MemRefType::get(hostMemType.getShape(), hostMemType.getElementType(), hostMemType.getLayout(),
+                                    builder.getI32IntegerAttr(workerCoreMemorySpaceId));
+
+                // A. Alloc SPM (multivic.alloc_spm)
+                // ---------------------------------------------------------
+                // Gather dynamic sizes if needed
+                SmallVector<Value> dynamicSizes;
+                for (unsigned d = 0; d < hostMemType.getRank(); ++d)
+                {
+                    if (hostMemType.isDynamicDim(d))
+                    {
+                        dynamicSizes.push_back(builder.create<memref::DimOp>(callOp.getLoc(), hostArg, d));
+                    }
+                }
+
+                // Create custom Alloc Op
+                // Arguments: dynamicSizes, worker_core_id, alignment (optional)
+                Value spmBuf =
+                    builder.create<multivic::AllocSPMOp>(callOp.getLoc(), spmType, dynamicSizes, coreIdAttr,
+                                                         /*alignment=*/nullptr // Or builder.getI64IntegerAttr(64)
+                    );
+
+                spmBuffersToDealloc.push_back(spmBuf);
+                newOperands.push_back(spmBuf);
+
+                // B. Copy In (Host -> SPM)
+                // ---------------------------------------------------------
+                if (accessMode == "read" || accessMode == "read_write")
+                {
+                    builder.create<memref::CopyOp>(callOp.getLoc(), hostArg, spmBuf);
+                }
+
+                // Track for Copy Out
+                if (accessMode == "write" || accessMode == "read_write")
+                {
+                    copyOutPairs.push_back({spmBuf, hostArg});
+                }
+            }
+
+            // 2. Create New Call
+            auto newCall = builder.create<func::CallOp>(callOp.getLoc(), callee, newOperands);
+            // We can preserve the generic attribute, but the custom ops now hold the ID too.
+            newCall->setAttr("multivic.worker_core_id", coreIdAttr);
+
+            // 3. Wait Operation (multivic.wait_worker)
+            // ---------------------------------------------------------
+            builder.create<multivic::WaitWorkerOp>(callOp.getLoc(), coreIdAttr);
+
+            // 4. Copy Out (SPM -> Host)
+            // ---------------------------------------------------------
+            for (auto [src, dst] : copyOutPairs)
+            {
+                builder.create<memref::CopyOp>(callOp.getLoc(), src, dst);
+            }
+
+            // 5. Dealloc SPM (multivic.dealloc_spm)
+            // ---------------------------------------------------------
+            for (Value spmBuf : spmBuffersToDealloc)
+            {
+                builder.create<multivic::DeallocSPMOp>(callOp.getLoc(), spmBuf, coreIdAttr);
+            }
+
+            callOp.erase();
+        }
+    }
 
     void runOnOperation() override
     {
         ModuleOp module = getOperation();
-        SymbolTable symbolTable(module);
-        MLIRContext *ctx = &getContext();
-
-        // 1. Canonicalize Kernels (Update signatures to MemRef)
-        std::vector<func::FuncOp> kernels;
-        module.walk([&](func::FuncOp funcOp) {
-            if (funcOp->hasAttr("multivic.worker_kernel"))
-                kernels.push_back(funcOp);
-        });
-
-        for (func::FuncOp kernel : kernels)
-        {
-            SmallVector<Type> inputTypes;
-            for (Type t : kernel.getArgumentTypes())
-            {
-                if (auto mrt = dyn_cast<MemRefType>(t))
-                    inputTypes.push_back(MemRefType::get(mrt.getShape(), mrt.getElementType()));
-                else
-                    inputTypes.push_back(t);
-            }
-            // Kernels return void in this model
-            kernel.setType(FunctionType::get(ctx, inputTypes, {}));
-
-            Block &entry = kernel.front();
-            for (unsigned i = 0; i < entry.getNumArguments(); ++i)
-                entry.getArgument(i).setType(inputTypes[i]);
-        }
-
-        // 2. Process Loops
-        // We look for scf.for loops created by the previous pass
-        module.walk([&](scf::ForOp loop) { processLoop(loop, symbolTable); });
-    }
-
-    void processLoop(scf::ForOp loop, SymbolTable &symbolTable)
-    {
-        // Map: CoreID -> Buffers allocated for this iteration
-        std::map<int64_t, CoreResources> resources;
-        Block *body = loop.getBody();
-        OpBuilder allocBuilder(&body->front()); // Insert at top of loop
-
-        // A. ALLOCATION PHASE
-        // Scan body for calls to find what we need to allocate
-        loop.walk([&](func::CallOp callOp) {
-            if (!callOp->hasAttr("multivic.worker_core_id"))
-                return;
-            int64_t coreId = callOp->getAttrOfType<IntegerAttr>("multivic.worker_core_id").getInt();
-
-            // Only allocate once per core per loop iteration
-            if (resources.count(coreId))
-                return;
-
-            func::FuncOp kernel = symbolTable.lookup<func::FuncOp>(callOp.getCallee());
-            auto coreIdAttr = allocBuilder.getI64IntegerAttr(coreId);
-            CoreResources &res = resources[coreId];
-
-            for (Type t : kernel.getArgumentTypes())
-            {
-                if (auto memT = dyn_cast<MemRefType>(t))
-                {
-                    auto alloc = allocBuilder.create<multivic::AllocSPMOp>(callOp.getLoc(), memT, ValueRange{},
-                                                                           coreIdAttr, IntegerAttr());
-                    res.spmBuffers.push_back(alloc);
-                }
-                else
-                {
-                    res.spmBuffers.push_back(nullptr);
-                }
-            }
-        });
-
-        // B. LAUNCH PHASE (Replace Calls)
-        loop.walk([&](func::CallOp callOp) {
-            if (!callOp->hasAttr("multivic.worker_core_id"))
-                return;
-            int64_t coreId = callOp->getAttrOfType<IntegerAttr>("multivic.worker_core_id").getInt();
-
-            OpBuilder b(callOp);
-            func::FuncOp kernel = symbolTable.lookup<func::FuncOp>(callOp.getCallee());
-            CoreResources &res = resources[coreId];
-            SmallVector<Value> newArgs;
-
-            for (auto [idx, opArg] : llvm::enumerate(callOp.getOperands()))
-            {
-                Value spmBuf = res.spmBuffers[idx];
-                if (spmBuf)
-                {
-                    // Check access type
-                    StringRef access = "read_write";
-                    if (auto attr = kernel.getArgAttrOfType<StringAttr>(idx, "multivic.access"))
-                        access = attr.getValue();
-
-                    // COPY IN (Host -> SPM)
-                    if (access != "write" && access != "temp_var")
-                    {
-                        b.create<memref::CopyOp>(callOp.getLoc(), opArg, spmBuf);
-                    }
-
-                    // Cast if needed (Static vs Dynamic)
-                    if (spmBuf.getType() != kernel.getArgumentTypes()[idx])
-                    {
-                        Value cast = b.create<memref::CastOp>(callOp.getLoc(), kernel.getArgumentTypes()[idx], spmBuf);
-                        newArgs.push_back(cast);
-                    }
-                    else
-                    {
-                        newArgs.push_back(spmBuf);
-                    }
-                }
-                else
-                {
-                    newArgs.push_back(opArg);
-                }
-            }
-
-            auto newCall = b.create<func::CallOp>(callOp.getLoc(), callOp.getCallee(), TypeRange{}, newArgs);
-            newCall->setAttrs(callOp->getAttrs());
-            callOp.erase();
-        });
-
-        // C. SYNC PHASE (CopyOut + Dealloc around explicit waits)
-        loop.walk([&](multivic::WaitWorkerOp waitOp) {
-            int64_t coreId = waitOp.getWorkerCoreId();
-            auto resIt = resources.find(coreId);
-            if (resIt == resources.end())
-                return;
-            CoreResources &res = resIt->second;
-
-            OpBuilder b(waitOp);
-            auto coreIdAttr = b.getI64IntegerAttr(coreId);
-
-            // Find the buffer corresponding to the kernel output (heuristic: match dest shape)
-            auto findCopyOut = [&](Operation *start) -> memref::CopyOp {
-                for (Operation *cursor = start->getNextNode(); cursor; cursor = cursor->getNextNode())
-                {
-                    if (auto nextWait = dyn_cast<multivic::WaitWorkerOp>(cursor))
-                        break; // Do not cross into the next core's sync block
-                    if (isa<scf::YieldOp>(cursor))
-                        break;
-                    if (auto copy = dyn_cast<memref::CopyOp>(cursor))
-                        return copy;
-                }
-                return memref::CopyOp();
-            };
-
-            memref::CopyOp copyOp = findCopyOut(waitOp.getOperation());
-
-            if (copyOp)
-            {
-                Value spmOutput = nullptr;
-                Type destType = copyOp.getTarget().getType();
-                for (Value buf : llvm::reverse(res.spmBuffers))
-                {
-                    if (buf && cast<MemRefType>(buf.getType()).getShape() == cast<MemRefType>(destType).getShape())
-                    {
-                        spmOutput = buf;
-                        break;
-                    }
-                }
-
-                if (spmOutput)
-                    copyOp.setOperand(0, spmOutput);
-            }
-
-            // Deallocate SPM buffers after the copy (or immediately after wait if copy missing)
-            Operation *insertAfter = copyOp ? static_cast<Operation *>(copyOp.getOperation())
-                                            : static_cast<Operation *>(waitOp.getOperation());
-            OpBuilder cleanupBuilder(waitOp);
-            cleanupBuilder.setInsertionPointAfter(insertAfter);
-            for (Value buf : res.spmBuffers)
-            {
-                if (buf)
-                    cleanupBuilder.create<multivic::DeallocSPMOp>(waitOp.getLoc(), buf, coreIdAttr);
-            }
-        });
+        updateKernelSignatures(module);
+        transformCallSites(module);
     }
 };
 } // namespace
