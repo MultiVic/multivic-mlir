@@ -111,8 +111,8 @@ struct TileAndFuseLinalgPass : public multivic::impl::TileAndFuseLinalgBase<Tile
         // Define tile sizes. In production, these should be derived from the 'anchorOp'
         // or passed as pass options.
         SmallVector<OpFoldResult> tileSizes;
-        tileSizes.push_back(rewriter.getIndexAttr(1));        // N
-        tileSizes.push_back(rewriter.getIndexAttr(1));        // H
+        tileSizes.push_back(rewriter.getIndexAttr(0));        // N
+        tileSizes.push_back(rewriter.getIndexAttr(0));        // H
         tileSizes.push_back(rewriter.getIndexAttr(tileSize)); // W (Spatial Tiling)
         tileSizes.push_back(rewriter.getIndexAttr(tileSize)); // C
 
