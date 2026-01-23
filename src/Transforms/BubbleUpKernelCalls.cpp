@@ -21,10 +21,14 @@ struct BubbleUpKernelCallsPass : public multivic::impl::BubbleUpKernelCallsBase<
     // Helper: Extract Core IDs
     std::optional<int64_t> getCoreId(Operation *op)
     {
-        // Check for the attribute (common to Call, Alloc, Dealloc, Wait)
-        if (auto attr = op->getAttrOfType<IntegerAttr>("multivic.worker_core_id"))
+        static const char *attrNames[] = {"multivic.worker_core_id", "worker_core_id"};
+
+        for (const char *attrName : attrNames)
         {
-            return attr.getInt();
+            if (auto attr = op->getAttrOfType<IntegerAttr>(attrName))
+            {
+                return attr.getInt();
+            }
         }
 
         return std::nullopt;
