@@ -1,5 +1,6 @@
 #include "multivic/Transforms/Passes.h"
 
+#include "mlir/Dialect/Linalg/IR/Linalg.h"
 #include "multivic/Dialect/MultiVicDialect.h"
 
 namespace mlir::multivic
@@ -17,97 +18,53 @@ struct BubbleUpKernelCallsPass : public multivic::impl::BubbleUpKernelCallsBase<
     using Base = multivic::impl::BubbleUpKernelCallsBase<BubbleUpKernelCallsPass>;
     using Base::Base;
 
-    // Helper: Get core id if present
-    std::optional<int> getCoreId(Operation *op)
+    // Helper: Extract Core IDs
+    std::optional<int64_t> getCoreId(Operation *op)
     {
+        // Check for the attribute (common to Call, Alloc, Dealloc, Wait)
         if (auto attr = op->getAttrOfType<IntegerAttr>("multivic.worker_core_id"))
         {
             return attr.getInt();
         }
-        if (auto attr = op->getAttrOfType<IntegerAttr>("worker_core_id"))
-        {
-            return attr.getInt();
-        }
+
         return std::nullopt;
     }
 
-    // Helper: Find the latest operation belonging to a different core.
-    // Any dependency defined before this point is considered a fixed/global anchor
-    // and will not be added to the moveable slice.
-    Operation *findContentionPoint(func::CallOp callOp, int myCoreId)
+    // Helper: Collect Submission Cluster
+    // The submission cluster is the start of a kernel function and consits of: alloc_spm, copy-in, call
+    bool collectSubmissionCluster(func::CallOp launchOp, SmallVectorImpl<Operation *> &cluster)
     {
-        Operation *curr = callOp->getPrevNode();
-        while (curr)
+        cluster.push_back(launchOp);
+
+        // 1. Trace Allocations (Launch Operands)
+        for (Value arg : launchOp.getOperands())
         {
-            std::optional<int> id = getCoreId(curr);
-            // If it has an ID and it's NOT mine, it's a contention point.
-            // (e.g., Core 0's Dealloc, Wait, or Call)
-            if (id.has_value() && *id != myCoreId)
+            if (auto allocOp = arg.getDefiningOp<multivic::AllocSPMOp>())
             {
-                return curr;
-            }
-            curr = curr->getPrevNode();
-        }
-        return nullptr;
-    }
-
-    // Helper: Build the set of operations required for the kernel launch
-    // (Call, Casts, Allocs, CopyIn, Address Calculation)
-    llvm::SetVector<Operation *> getLaunchSlice(func::CallOp callOp, Operation *contentionPoint)
-    {
-        llvm::SetVector<Operation *> slice;
-        SmallVector<Operation *> worklist;
-        worklist.push_back(callOp);
-
-        Block *block = callOp->getBlock();
-
-        while (!worklist.empty())
-        {
-            Operation *op = worklist.pop_back_val();
-            if (slice.contains(op))
-                continue;
-
-            // Safety check
-            if (contentionPoint && op->isBeforeInBlock(contentionPoint))
-                continue;
-
-            slice.insert(op);
-
-            // Add backward dependencies (Operands)
-            for (Value operand : op->getOperands())
-            {
-                Operation *defOp = operand.getDefiningOp();
-                if (!defOp || defOp->getBlock() != block)
+                // Ensure Alloc is in the same block
+                if (allocOp->getBlock() != launchOp->getBlock())
                     continue;
 
-                // Stop at other kernel calls or waits
-                if (isa<func::CallOp>(defOp) || isa<multivic::WaitWorkerOp>(defOp))
-                    continue;
-
-                if (contentionPoint && defOp->isBeforeInBlock(contentionPoint))
-                    continue;
-
-                worklist.push_back(defOp);
-            }
-
-            // Addd Side-Dependencies (CopyIn for Allocs)
-            // If we move the alloc, we must move the copy-in that fills it
-            if (isa<multivic::AllocSPMOp>(op))
-            {
-                for (Operation *user : op->getResult(0).getUsers())
+                // Check if we already added it (diamond dependencies)
+                if (!llvm::is_contained(cluster, allocOp))
                 {
-                    if (auto copyInOp = dyn_cast<memref::CopyOp>(user))
-                    {
-                        if (copyInOp.getTarget() == op->getResult(0))
-                        {
-                            worklist.push_back(copyInOp);
+                    cluster.push_back(allocOp);
+                }
 
-                            if (auto srcOp = copyInOp.getSource().getDefiningOp())
+                // 2. Trace Copy-In (Users of Allocation)
+                // A Copy is "Copy-In" if it writes TO the alloc and happens BEFORE the launch
+                for (Operation *user : allocOp->getUsers())
+                {
+                    if (auto copyOp = dyn_cast<memref::CopyOp>(user))
+                    {
+                        if (copyOp.getTarget() == allocOp.getResult())
+                        {
+                            // It writes to SPM. Is it before launch?
+                            if (copyOp->isBeforeInBlock(launchOp))
                             {
-                                if (srcOp->getBlock() == block)
+                                if (!llvm::is_contained(cluster, copyOp))
                                 {
-                                    if (!contentionPoint || !srcOp->isBeforeInBlock(contentionPoint))
-                                        worklist.push_back(srcOp);
+                                    cluster.push_back(copyOp);
                                 }
                             }
                         }
@@ -115,107 +72,346 @@ struct BubbleUpKernelCallsPass : public multivic::impl::BubbleUpKernelCallsBase<
                 }
             }
         }
+        return true;
+    }
 
-        // Sort slice by order in block to maintain dominance order when moving
-        llvm::SetVector<Operation *> sortedSlice;
-        for (Operation &op : *block)
+    void collectMovableDependencies(Operation *op, SmallVectorImpl<Operation *> &movableOps,
+                                    SmallPtrSetImpl<Operation *> &visited)
+    {
+        for (Value operand : op->getOperands())
         {
-            if (slice.contains(&op))
+            Operation *defOp = operand.getDefiningOp();
+            if (!defOp || visited.contains(defOp))
+                continue;
+            if (defOp->getBlock() != op->getBlock())
+                continue;
+
+            // If definition is a View/Cast/Constant, we can likely move it.
+            // We stick to ViewLikeOpInterface (SubView, Cast) to be safe.
+            if (isa<ViewLikeOpInterface, memref::ViewOp>(defOp))
             {
-                sortedSlice.insert(&op);
+                // Recurse first (depth-first) to ensure dependencies of this view are handled
+                collectMovableDependencies(defOp, movableOps, visited);
+
+                movableOps.push_back(defOp);
+                visited.insert(defOp);
             }
         }
+    }
 
-        return sortedSlice;
+    // Helper: Trace Root buffer
+    Value getRootBuffer(Value val)
+    {
+        while (val)
+        {
+            if (auto defOp = val.getDefiningOp())
+            {
+                if (isa<memref::AllocOp>(defOp))
+                    return val;
+                if (auto view = dyn_cast<ViewLikeOpInterface>(defOp))
+                {
+                    val = view.getViewSource();
+                    continue;
+                }
+                // Add other ops that preserve identity if needed
+            }
+            if (isa<BlockArgument>(val))
+                return val;
+            break;
+        }
+        return val;
+    }
+
+    void getHostWrittenBuffers(Operation *op, SmallVectorImpl<Value> &writtenRoots)
+    {
+        // 1. Skip Worker Ops (AllocSPM/DeallocSPM are not Host Writes)
+        if (isa<multivic::AllocSPMOp, multivic::DeallocSPMOp>(op))
+            return;
+
+        // 2. Check MemRef Copy
+        if (auto copyOp = dyn_cast<memref::CopyOp>(op))
+        {
+            Value target = copyOp.getTarget();
+            // Only count if target is NOT SPM (Space 1)
+            if (auto memType = dyn_cast<MemRefType>(target.getType()))
+            {
+                if (memType.getMemorySpaceAsInt() != 1)
+                {
+                    writtenRoots.push_back(getRootBuffer(target));
+                }
+            }
+            return;
+        }
+
+        // 3. Check Linalg (Fill, Map, Generic)
+        if (auto linalgOp = dyn_cast<linalg::LinalgOp>(op))
+        {
+            // Simpler Linalg check:
+            for (Value out : linalgOp.getDpsInits())
+            {
+                if (auto memType = dyn_cast<MemRefType>(out.getType()))
+                {
+                    if (memType.getMemorySpaceAsInt() != 1)
+                    {
+                        writtenRoots.push_back(getRootBuffer(out));
+                    }
+                }
+            }
+            return;
+        }
+
+        // 4. Generic Side Effects (Fall back for calls, etc)
+        auto memInterface = dyn_cast<MemoryEffectOpInterface>(op);
+        if (!memInterface && !isPure(op))
+        {
+            // If unknown side effects, return nullptr to signify "Writes Everything/Unknown"
+            writtenRoots.push_back(nullptr);
+            return;
+        }
+
+        if (memInterface)
+        {
+            SmallVector<SideEffects::EffectInstance<MemoryEffects::Effect>, 4> effects;
+            memInterface.getEffects(effects);
+            for (const auto &effect : effects)
+            {
+                if (isa<MemoryEffects::Write>(effect.getEffect()))
+                {
+                    Value ptr = effect.getValue();
+                    if (ptr)
+                    {
+                        if (auto memType = dyn_cast<MemRefType>(ptr.getType()))
+                        {
+                            if (memType.getMemorySpaceAsInt() == 1)
+                                continue; // Skip SPM
+                        }
+                        writtenRoots.push_back(getRootBuffer(ptr));
+                    }
+                    else
+                    {
+                        writtenRoots.push_back(nullptr); // Global write
+                    }
+                }
+            }
+        }
+    }
+
+    bool isHostWrite(Operation *op)
+    {
+        // 1. If it's a known Worker Op (AllocSPM), it's not a Host Write.
+        if (isa<multivic::AllocSPMOp, multivic::DeallocSPMOp>(op))
+            return false;
+
+        // 2. Check Memory Effects
+        auto memInterface = dyn_cast<MemoryEffectOpInterface>(op);
+        if (!memInterface)
+        {
+            // Conservative: If op has no effect interface but might have side effects (like generic Call),
+            // assume it writes to Host to be safe.
+            // Exception: Pure ops (Arithmetic) don't need the interface to be known safe.
+            return !isPure(op);
+        }
+
+        SmallVector<SideEffects::EffectInstance<MemoryEffects::Effect>, 4> effects;
+        memInterface.getEffects(effects);
+
+        for (const auto &effect : effects)
+        {
+            if (isa<MemoryEffects::Write>(effect.getEffect()))
+            {
+                Value ptr = effect.getValue();
+
+                // If we can identify the memory space, check it.
+                if (ptr)
+                {
+                    if (auto memType = dyn_cast<MemRefType>(ptr.getType()))
+                    {
+                        // Space 1 is Worker Memory -> Not a Host Barrier
+                        if (memType.getMemorySpaceAsInt() == 1)
+                            continue;
+                    }
+                }
+
+                // If pointer is unknown or Space 0, it's a Host Write Barrier.
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // Optimization Logic
+    void optimizeBlock(Block *block)
+    {
+        DenseMap<int64_t, Operation *> coreResourceBarriers;
+        DenseMap<Value, Operation *> bufferLastWrite;
+        // Special barrier for unknown writes (aliasing unknown)
+        Operation *globalWriteBarrier = nullptr;
+
+        SmallVector<Operation *> opsToProcess;
+        for (Operation &op : *block)
+            opsToProcess.push_back(&op);
+
+        for (Operation *op : opsToProcess)
+        {
+            // --- 1. Identify Barriers ---
+
+            // A. Core Resource Barriers (Wait/Dealloc)
+            if (isa<multivic::WaitWorkerOp, multivic::DeallocSPMOp>(op))
+            {
+                if (auto coreId = getCoreId(op))
+                    coreResourceBarriers[*coreId] = op;
+                continue; // These ops don't bubble up
+            }
+
+            // B. Global Memory Write Barriers
+            // We track the last op that modified Host Memory.
+            // We only update this if the op is NOT part of a cluster we are about to move
+            // (though in this single-pass greedy approach, we haven't moved it yet).
+            // For simplicity: Any Host Write acts as a barrier for *subsequent* ops.
+            bool wasMoved = false;
+            auto launchOp = dyn_cast<func::CallOp>(op);
+
+            if (launchOp && launchOp->hasAttr("multivic.worker_core_id"))
+            {
+                auto calleeRef = dyn_cast<FlatSymbolRefAttr>(launchOp.getCalleeAttr());
+                if (!calleeRef)
+                    continue;
+
+                auto calleeFunc = SymbolTable::lookupNearestSymbolFrom<func::FuncOp>(launchOp, calleeRef);
+                if (!calleeFunc || !calleeFunc->hasAttr("multivic.worker_kernel"))
+                    continue;
+
+                auto coreIdOpt = getCoreId(launchOp);
+                if (coreIdOpt)
+                {
+                    int64_t coreId = *coreIdOpt;
+
+                    // --- Build Group ---
+                    SmallVector<Operation *> cluster;
+                    collectSubmissionCluster(launchOp, cluster);
+
+                    SmallVector<Operation *> viewDeps;
+                    SmallPtrSet<Operation *, 8> visitedDeps;
+                    for (Operation *clusterOp : cluster)
+                    {
+                        collectMovableDependencies(clusterOp, viewDeps, visitedDeps);
+                    }
+
+                    SmallVector<Operation *> fullGroup = viewDeps;
+                    fullGroup.append(cluster.begin(), cluster.end());
+
+                    // --- Determine Insertion Point ---
+                    Operation *insertionPoint = nullptr;
+
+                    // Constraint A: Resource (Same Core)
+                    if (coreResourceBarriers.count(coreId))
+                    {
+                        insertionPoint = coreResourceBarriers[coreId];
+                    }
+
+                    // Constraint B: Global Barrier (Unknown Writes)
+                    if (globalWriteBarrier)
+                    {
+                        if (!insertionPoint || insertionPoint->isBeforeInBlock(globalWriteBarrier))
+                        {
+                            insertionPoint = globalWriteBarrier;
+                        }
+                    }
+
+                    // Constraint C: Data Hazards (Read-after-Write)
+                    // For every READ in the group, check when it was last WRITTEN.
+                    for (Operation *grpOp : fullGroup)
+                    {
+                        // Check Reads (MemRef operands)
+                        for (Value operand : grpOp->getOperands())
+                        {
+                            if (isa<MemRefType>(operand.getType()))
+                            {
+                                Value root = getRootBuffer(operand);
+                                if (bufferLastWrite.count(root))
+                                {
+                                    Operation *barrier = bufferLastWrite[root];
+                                    // If the writer is NOT in our own group (internal logic), it's a barrier
+                                    if (!llvm::is_contained(fullGroup, barrier))
+                                    {
+                                        if (!insertionPoint || insertionPoint->isBeforeInBlock(barrier))
+                                        {
+                                            insertionPoint = barrier;
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Also check SSA Definition dominance (Standard SSA rules)
+                            Operation *defOp = operand.getDefiningOp();
+                            if (defOp && defOp->getBlock() == block && !llvm::is_contained(fullGroup, defOp))
+                            {
+                                if (!insertionPoint || insertionPoint->isBeforeInBlock(defOp))
+                                {
+                                    insertionPoint = defOp;
+                                }
+                            }
+                        }
+                    }
+
+                    // --- Move Group ---
+                    llvm::sort(fullGroup, [](Operation *a, Operation *b) { return a->isBeforeInBlock(b); });
+
+                    for (Operation *grpOp : fullGroup)
+                    {
+                        if (insertionPoint)
+                        {
+                            // Only move if we are actually bubbling UP
+                            if (insertionPoint->isBeforeInBlock(grpOp))
+                            {
+                                grpOp->moveAfter(insertionPoint);
+                                insertionPoint = grpOp;
+                                wasMoved = true;
+                            }
+                        }
+                        else
+                        {
+                            // No barriers? Top of block!
+                            grpOp->moveBefore(block, block->begin());
+                            insertionPoint = grpOp;
+                            wasMoved = true;
+                        }
+                    }
+                }
+            }
+
+            // ---------------------------------------------------------
+            // 3. Update Write Barriers (After potential move)
+            // ---------------------------------------------------------
+            // If this op writes to memory, it becomes a barrier for future reads of THAT memory.
+            SmallVector<Value> writtenRoots;
+            getHostWrittenBuffers(op, writtenRoots);
+
+            for (Value root : writtenRoots)
+            {
+                if (root)
+                {
+                    bufferLastWrite[root] = op;
+                }
+                else
+                {
+                    // Null root means "Writes Unknown/All" -> Global Barrier
+                    globalWriteBarrier = op;
+                    // Also clears specific barriers since global covers everything
+                    bufferLastWrite.clear();
+                }
+            }
+        }
     }
 
     void runOnOperation() override
     {
         func::FuncOp func = getOperation();
 
+        // Process each block in the function
         for (Block &block : func.getBody())
         {
-            // Find all kernel calls
-            SmallVector<func::CallOp> kernelCalls;
-            for (Operation &op : block)
-            {
-                if (auto callOp = dyn_cast<func::CallOp>(op))
-                {
-                    if (callOp->hasAttr("multivic.worker_core_id"))
-                    {
-                        kernelCalls.push_back(callOp);
-                    }
-                }
-            }
-
-            // Process kernel calls in reverse order so that later calls can bubble up
-            // and leapfrog earlier calls, creating consistent ordering across all batches
-            for (auto it = kernelCalls.rbegin(); it != kernelCalls.rend(); ++it)
-            {
-                func::CallOp callOp = *it;
-                std::optional<int> coreId = getCoreId(callOp);
-                if (!coreId.has_value())
-                {
-                    llvm::errs() << "Warning: Kernel call without core id, skipping bubble up.\n";
-                    continue;
-                }
-
-                Operation *contentionPoint = findContentionPoint(callOp, *coreId);
-
-                llvm::SetVector<Operation *> launchSlice = getLaunchSlice(callOp, contentionPoint);
-                if (launchSlice.empty())
-                {
-                    llvm::errs() << "Warning: Empty launch slice for kernel call.\n";
-                    continue;
-                }
-
-                Operation *firstOpInSlice = launchSlice.front();
-
-                // Scan backwards to find the bubble limit
-                // We move before the targetOp
-                Operation *targetOp = firstOpInSlice;
-
-                Operation *scan = firstOpInSlice->getPrevNode();
-                while (scan)
-                {
-                    // Constraint A: SSA dominance
-                    bool isDependency = false;
-                    for (Operation *sliceOp : launchSlice)
-                    {
-                        for (Value operand : sliceOp->getOperands())
-                        {
-                            if (operand.getDefiningOp() == scan)
-                            {
-                                isDependency = true;
-                                break;
-                            }
-                        }
-                        if (isDependency)
-                            break;
-                    }
-                    if (isDependency)
-                        break;
-
-                    // Constraint B: Core id serialization: Can not move past wait/dealloc/copyout for the same core
-                    if (auto scanCoreId = getCoreId(scan))
-                    {
-                        if (*scanCoreId == *coreId)
-                            break;
-                    }
-
-                    targetOp = scan;
-                    scan = scan->getPrevNode();
-                }
-
-                // Move the launch slice before the target op
-                if (targetOp != firstOpInSlice)
-                {
-                    for (Operation *sliceOp : launchSlice)
-                    {
-                        sliceOp->moveBefore(targetOp);
-                    }
-                }
-            }
+            optimizeBlock(&block);
         }
     }
 };

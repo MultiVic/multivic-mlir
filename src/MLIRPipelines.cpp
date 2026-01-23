@@ -36,7 +36,7 @@ void MLIRPipelines::applyMLIRPipelineWithSplit(mlir::OwningOpRef<mlir::ModuleOp>
     }
 
     // Hard-coded tileSize for 2D tiling
-    const uint32_t tileSize = 16;
+    const uint32_t tileSize = 28;
 
     std::string pipelineStr =
         "cse,"
@@ -62,7 +62,7 @@ void MLIRPipelines::applyMLIRPipelineWithSplit(mlir::OwningOpRef<mlir::ModuleOp>
         "infer-kernel-access-attributes,"
         "insert-explicit-data-movements,"
         "canonicalize,"
-        // "func.func(bubble-up-kernel-calls),"
+        "func.func(bubble-up-kernel-calls),"
         "canonicalize,"
         // "remove-redundant-copies,"
         "assign-kernel-ids,"
