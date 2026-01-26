@@ -85,17 +85,6 @@ def LowerWorkerCallsToLaunchCommands : Pass<"lower-worker-calls-to-launch-comman
     ];
 }
 
-def RemoveRedundantCopies : Pass<"remove-redundant-copies", "::mlir::ModuleOp"> {
-  let summary = "Remove redundant memref.copy operations.";
-  let description = [{
-    Removes redundant memref.copy operations that copy data from a buffer to a temporary buffer and then to another buffer without any intermediate use.
-    A -> Temp -> B  becomes A -> B. memref.cast operations between copies are also handled.
-  }];
-
-  let constructor = "::mlir::multivic::createRemoveRedundantCopiesPass()";
-  let dependentDialects = ["::mlir::memref::MemRefDialect"];
-}
-
 def InsertGem5ProfilingHooks : Pass<"insert-gem5-profiling-hooks", "::mlir::ModuleOp"> {
   let summary = "Insert gem5 profiling hooks to dump gem5 statistics.";
   let description = [{
@@ -104,16 +93,6 @@ def InsertGem5ProfilingHooks : Pass<"insert-gem5-profiling-hooks", "::mlir::Modu
 
   let constructor = "::mlir::multivic::createInsertGem5ProfilingHooksPass()";
   let dependentDialects = ["::mlir::LLVM::LLVMDialect"];
-}
-
-def HoistTensorAllocations : Pass<"hoist-tensor-allocations", "::mlir::func::FuncOp"> {
-  let summary = "Hoist tensor.empty to the start of the block (static shape) or definition of parameters (dynamic shapes).";
-  let description = [{
-    Hoists tensor allocations tensor.empty to the start of the block for static shapes, or to the definition of shape parameters for dynamic shapes.
-  }];
-
-  let constructor = "::mlir::multivic::createHoistTensorAllocationsPass()";
-  let dependentDialects = ["::mlir::tensor::TensorDialect"];
 }
 
 def TileAndFuseLinalg : Pass<"tile-and-fuse-linalg", "::mlir::func::FuncOp"> {
