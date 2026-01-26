@@ -12,10 +12,6 @@ def OutlineWorkerCoreComputations : Pass<"outline-worker-core-computations", "::
   let constructor = "::mlir::multivic::createOutlineWorkerCoreComputationsPass()";
 
   let dependentDialects = ["::mlir::func::FuncDialect"];
-
-  let options = [
-      Option<"useDynamicKernelParams", "use-dynamic-kernel-params", "bool", "true", "Make kernel parameter types dynamic to allow more reuse">
-  ];
 }
 
 def InsertExplicitDataMovements : Pass<"insert-explicit-data-movements", "::mlir::ModuleOp"> {
@@ -105,8 +101,6 @@ def TileAndFuseLinalg : Pass<"tile-and-fuse-linalg", "::mlir::func::FuncOp"> {
 
   let options = [
     Option<"tileSize", "tile-size", "unsigned", "64", "Maximum tile size along the tiling dimension">,
-    Option<"numCores", "num-cores", "unsigned", "2", "Number of cores to distribute computations to">,
-
   ];
 }
 
