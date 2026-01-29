@@ -141,18 +141,18 @@ void memrefCopy(int32_t elemSize, UnrankedMemRefType *src, UnrankedMemRefType *d
             }
         }
 
-        if (can_use_2d_dma)
-        {
-            // Use 2D DMA: one operation for all rows!
-            dma_configure_2d((uint32_t)srcPtr, (uint32_t)dstPtr,
-                             copy_chunk_size_bytes,     // row_length (bytes per row)
-                             total_rows,                // num_rows
-                             srcStrideBytes[rank - 2],  // src_stride (stride to next row)
-                             dstStrideBytes[rank - 2]); // dst_stride
-            dma_start();
-            dma_wait_for_status(dmaStatusDone);
-            return;
-        }
+        // if (can_use_2d_dma)
+        // {
+        //     // Use 2D DMA: one operation for all rows!
+        //     dma_configure_2d((uint32_t)srcPtr, (uint32_t)dstPtr,
+        //                      copy_chunk_size_bytes,     // row_length (bytes per row)
+        //                      total_rows,                // num_rows
+        //                      srcStrideBytes[rank - 2],  // src_stride (stride to next row)
+        //                      dstStrideBytes[rank - 2]); // dst_stride
+        //     dma_start();
+        //     dma_wait_for_status(dmaStatusDone);
+        //     return;
+        // }
     }
 
     // === Fallback: General N-dimensional case ===
