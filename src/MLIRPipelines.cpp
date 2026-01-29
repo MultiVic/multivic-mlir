@@ -195,9 +195,9 @@ void MLIRPipelines::applyMLIRPipelineManagementCore(mlir::OwningOpRef<mlir::Modu
 
     pipeline += "lower-worker-calls-to-launch-commands{index-bitwidth=32" + addrString + "},";
 
-    pipeline += "insert-gem5-profiling-hooks,"
-                "canonicalize,"
-                "reconcile-unrealized-casts";
+    pipeline += //"insert-gem5-profiling-hooks,"
+        "canonicalize,"
+        "reconcile-unrealized-casts";
 
     // Parse pipeline
     if (mlir::failed(mlir::parsePassPipeline(pipeline, pm)))
