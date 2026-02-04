@@ -83,7 +83,7 @@ static TargetConfig makeTargetConfig(TargetArchEnum arch, bool vectorized)
     {
         cfg.tripleStr = "riscv32-unknown-elf";
         cfg.cpu = vectorized ? "generic-rv32" : "generic";
-        cfg.features = vectorized ? "+m,+a,+f,+zve32f,+zvl512b" : "+m,+a,+f";
+        cfg.features = vectorized ? "+m,+f,+zve32f,+zvl512b" : "+m,+f";
         cfg.reloc = llvm::Reloc::Model::Static;
         cfg.abiName = "ilp32f";
     }
