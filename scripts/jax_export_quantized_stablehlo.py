@@ -15,7 +15,7 @@ def make_quantized_conv_model_with_constants():
     # Initialize Weights (int8)
     # We use numpy first, then convert to jnp to "freeze" them
     np_weights = np.ones(weight_shape).astype(np.int8)
-    np_weights = np_weights * 63  # Scale to int8 range
+    np_weights = np_weights * 63
     frozen_weights = jnp.array(np_weights)
     
     # Initialize Bias (int32) - Bias usually has higher precision
@@ -24,8 +24,9 @@ def make_quantized_conv_model_with_constants():
 
     # Quantization Params (Fixed Point)
     # Scalar values for per-tensor quantization
+    frozen_pre_shift = jnp.array(10, dtype=jnp.int32)  # Example pre-scaling factor
     frozen_multiplier = jnp.array(18943, dtype=jnp.int32) # Example fixed-point scaler
-    frozen_shift = jnp.array(23, dtype=jnp.int32)          # Example bit shift
+    frozen_post_shift = jnp.array(13, dtype=jnp.int32)          # Example bit shift
     frozen_zp = jnp.array(-128, dtype=jnp.int32)           # Output zero point
 
     # --- 2. Define the Model Function ---
@@ -48,28 +49,24 @@ def make_quantized_conv_model_with_constants():
         bias_broadcast = frozen_bias.reshape(1, 1, 1, 1)
         acc = jax.lax.add(conv_res, bias_broadcast)
 
-        # C. Requantize (Fixed Point Arithmetic)
+        # C. Requantize (Fixed Point Arithmetic, pure 32-bit ops)
         
-        # 1. Cast to int64 for scaling
-        acc_64 = acc.astype(jnp.int64)
-        mult_64 = frozen_multiplier.astype(jnp.int64)
+        acc_reduced = jax.lax.shift_right_arithmetic(acc, frozen_pre_shift)
         
         # 2. Multiply (Fixed Point Scale)
-        scaled = jax.lax.mul(acc_64, mult_64)
+        scaled = jax.lax.mul(acc_reduced, frozen_multiplier)
         
         # 3. Bit Shift (Fixed Point Divide)
-        # Note: We must cast shift to int64 to match operands in StableHLO
-        shifted = jax.lax.shift_right_arithmetic(scaled, frozen_shift.astype(jnp.int64))
+        final_scaled = jax.lax.shift_right_arithmetic(scaled, frozen_post_shift)
         
         # 4. Add Zero Point
-        zp_64 = frozen_zp.astype(jnp.int64)
-        result_with_zp = jax.lax.add(shifted, zp_64)
+        result_with_zp = jax.lax.add(final_scaled, frozen_zp)
         
         # 5. Clamp [-128, 127]
         clamped = jax.lax.clamp(
-            jnp.int64(-128), 
+            jnp.int32(-128), 
             result_with_zp, 
-            jnp.int64(127)
+            jnp.int32(127)
         )
         
         # 6. Final Cast to int8
