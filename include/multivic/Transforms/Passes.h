@@ -15,6 +15,7 @@ std::unique_ptr<Pass> createCustomBufferizationPass();
 std::unique_ptr<Pass> createOutlineWorkerCoreComputationsPass();
 std::unique_ptr<Pass> createLinearizeAndUnrollLoopsPass();
 std::unique_ptr<Pass> createInsertExplicitDataMovementsPass();
+std::unique_ptr<Pass> createSPMBufferReusePass();
 std::unique_ptr<Pass> createSplitModulePass();
 
 std::unique_ptr<Pass> createAssignKernelIDsPass();

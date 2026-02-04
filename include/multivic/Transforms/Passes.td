@@ -154,4 +154,14 @@ def CustomBufferization : Pass<"custom-bufferization", "::mlir::ModuleOp"> {
   let constructor = "::mlir::multivic::createCustomBufferizationPass()";
 }
 
+def SPMBufferReuse : Pass<"spm-buffer-reuse", "::mlir::func::FuncOp"> {
+  let summary = "Reuse scratchpad memory buffers, saves alloc operations and copy operations for constants.";
+  let description = [{
+    Reuses scratchpad memory buffers to minimize the number of allocation operations
+    and copy operations for constant data, improving memory efficiency and performance.
+  }];
+
+  let constructor = "::mlir::multivic::createSPMBufferReusePass()";
+}
+
 #endif // MULTIVIC_TRANSFORMS_PASSES_TD
