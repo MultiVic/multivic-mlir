@@ -37,6 +37,10 @@ static llvm::cl::opt<multivic::TargetArchEnum> targetArch(
                                 "Generate code for MultiVic architecture")),
     llvm::cl::init(multivic::TargetArchEnum::HOST));
 
+static llvm::cl::opt<bool> enableVectorization("enable-vectorization",
+                                               llvm::cl::desc("Enable vectorization optimizations where applicable"),
+                                               llvm::cl::init(false));
+
 int main(int argc, char **argv)
 {
     llvm::cl::ParseCommandLineOptions(argc, argv, "StableHLO to Linalg converter\n");
@@ -115,9 +119,18 @@ int main(int argc, char **argv)
                                         intermediateIRDir.getValue() + "/management_module.ll");
         }
 
-        // Generate a vectorized object file for the worker cores to leverage RVV
-        multivic::generateObjectFileVectorized(*workerCoresLLVMModulePtr,
-                                               outputDir.getValue() + "/worker_core_module.o", targetArch.getValue());
+        if (enableVectorization)
+        {
+            // Generate a vectorized object file for the worker cores to leverage RVV
+            multivic::generateObjectFileVectorized(
+                *workerCoresLLVMModulePtr, outputDir.getValue() + "/worker_core_module.o", targetArch.getValue());
+        }
+        else
+        {
+            // Generate a non-vectorized object file for the worker cores
+            multivic::generateObjectFile(*workerCoresLLVMModulePtr, outputDir.getValue() + "/worker_core_module.o",
+                                         targetArch.getValue());
+        }
 
         // Save optimized IR after vectorization for inspection
         if (intermediateIRDir.getValue() != "")
