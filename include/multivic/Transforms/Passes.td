@@ -100,7 +100,9 @@ def TileAndFuseLinalg : Pass<"tile-and-fuse-linalg", "::mlir::func::FuncOp"> {
   let dependentDialects = ["::mlir::linalg::LinalgDialect"];
 
   let options = [
-    Option<"tileSize", "tile-size", "unsigned", "64", "Maximum tile size along the tiling dimension">,
+    Option<"spmSize", "spm-size", "unsigned", "65536", "Size of the data scratchpad memory for tiling decisions">,
+    Option<"reservedSlack", "reserved-slack", "unsigned", "4096", "Reserved slack in the scratchpad memory to account for non-tiled data and control flow overhead">,
+    Option<"numCores", "num-cores", "unsigned", "2", "Number of worker cores to distribute computations to, used for core ID assignment">
   ];
 }
 

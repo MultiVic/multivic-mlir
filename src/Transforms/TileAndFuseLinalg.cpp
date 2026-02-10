@@ -18,11 +18,36 @@ using namespace mlir;
 namespace
 {
 
+struct LogicalTileConfig
+{
+    int64_t tileH = 0;
+    int64_t tileW = 0;
+    int64_t tileF = 0; // For channel tiling strategy
+    bool valid = false;
+};
+
 struct TileAndFuseCandidate
 {
     linalg::LinalgOp rootOp;   // The op to TILE (e.g., Requant)
     linalg::LinalgOp anchorOp; // The op that is the source of the chain (e.g., Conv)
 };
+
+// Helper function to get divisors of a dimension, descending order
+SmallVector<int64_t> getDivisors(int64_t dim)
+{
+    SmallVector<int64_t> divisors;
+    for (int64_t i = 1; i * i <= dim; ++i)
+    {
+        if (dim % i == 0)
+        {
+            divisors.push_back(i);
+            if (i * i != dim)
+                divisors.push_back(dim / i);
+        }
+    }
+    std::sort(divisors.begin(), divisors.end(), std::greater<int64_t>());
+    return divisors;
+}
 
 struct TileAndFuseLinalgPass : public multivic::impl::TileAndFuseLinalgBase<TileAndFuseLinalgPass>
 {
@@ -104,20 +129,175 @@ struct TileAndFuseLinalgPass : public multivic::impl::TileAndFuseLinalgBase<Tile
         return isa<linalg::LinalgOp>(producerOp);
     }
 
-    LogicalResult applyTileAndFuse(RewriterBase &rewriter, TileAndFuseCandidate candidate)
+    // Helper to get element size in bytes for a specific value
+    int64_t getElemSize(Value v)
+    {
+        auto type = cast<ShapedType>(v.getType());
+        return std::max((int64_t)1, (int64_t)type.getElementType().getIntOrFloatBitWidth() / 8);
+    }
+
+    // Helper: Find loop index for a dimension in the output map
+    int getLoopIndexForDim(linalg::LinalgOp op, int dimIdx)
+    {
+        // We inspect the map for the Output (DpsInit)
+        // DpsInits starts after DpsInputs. Usually it's the last operand.
+        auto map = op.getIndexingMapsArray().back(); // Assumes single output
+        auto expr = map.getResult(dimIdx);
+        if (auto dimExpr = dyn_cast<AffineDimExpr>(expr))
+        {
+            return dimExpr.getPosition();
+        }
+        return -1;
+    }
+
+    LogicalTileConfig calculateDynamicTileSizes(linalg::LinalgOp op)
+    {
+        int64_t kNumCores = this->numCores;
+        int64_t kUsableSPM = this->spmSize - this->reservedSlack;
+
+        // Extract dimensions
+        // TODO Assuming Conv2D on NCHW
+        // Loops: Batch(0), OutChannel(1), Height(2), Width(3), InChannel(4), KH(5), KW(6)
+        // We only tile parallel loops: Batch(0), OutChannel(1), Height(2), Width(3)
+
+        if (op.getDpsInputs().size() < 2 || op.getDpsInits().empty())
+            return {};
+
+        Value inputVal = op.getDpsInputs()[0];
+        Value filterVal = op.getDpsInputs()[1];
+        Value outputVal = op.getDpsInits()[0];
+
+        auto inShape = cast<ShapedType>(inputVal.getType()).getShape();
+        auto fltShape = cast<ShapedType>(filterVal.getType()).getShape();
+        auto outShape = cast<ShapedType>(outputVal.getType()).getShape();
+
+        if (inShape.size() != 4 || fltShape.size() != 4 || outShape.size() != 4)
+            return {};
+
+        int64_t N = outShape[0];
+        int64_t F = outShape[1]; // Output Channels
+        int64_t H = outShape[2]; // Output Height
+        int64_t W = outShape[3]; // Output Width
+
+        // Filter: [F, C_in, KH, KW]
+        // Note: F should match outShape[1].
+        int64_t C_in = fltShape[1];
+        int64_t KH = fltShape[2];
+        int64_t KW = fltShape[3];
+
+        // Estimate Stride (H_in / H_out)
+        int64_t H_in = inShape[2];
+        int64_t W_in = inShape[3];
+        // Simple heuristic: stride = input / output
+        // (Ignoring padding effects for rough estimation)
+        int64_t strideH = (H > 0) ? (H_in / H) : 1;
+        int64_t strideW = (W > 0) ? (W_in / W) : 1;
+
+        if (strideH < 1)
+            strideH = 1;
+        if (strideW < 1)
+            strideW = 1;
+
+        // Determine Element Sizes
+        int64_t bIn = getElemSize(inputVal);
+        int64_t bWgt = getElemSize(filterVal);
+        int64_t bOut = getElemSize(outputVal);
+
+        llvm::outs() << "Conv Dimensions: N=" << N << " F=" << F << " H=" << H << " W=" << W << "\n";
+        llvm::outs() << "Conv Parameters: C_in=" << C_in << " KH=" << KH << " KW=" << KW << " StrideH=" << strideH
+                     << " StrideW=" << strideW << "\n";
+        llvm::outs() << "Element Sizes (bytes): Input=" << bIn << " Filter=" << bWgt << " Output=" << bOut << "\n";
+
+        // Map Logical Dims to Loop Indices
+        int idxH = getLoopIndexForDim(op, 2);
+        int idxW = getLoopIndexForDim(op, 3);
+        int idxF = getLoopIndexForDim(op, 1);
+
+        if (idxH == -1 || idxW == -1)
+            return {};
+
+        int64_t numLoops = op.getNumLoops();
+        SmallVector<int64_t> tileSizes(numLoops, 0);
+
+        // Strategy A: Spatial Tiling (Tile H and W, keep N and F intact)
+        auto hDivisors = getDivisors(H);
+        auto wDivisors = getDivisors(W);
+
+        for (int64_t tileW : wDivisors)
+        {
+            for (int64_t tileH : hDivisors)
+            {
+                // A. Parallelism
+                int64_t totalTiles = (H / tileH) * (W / tileW);
+                if (totalTiles < kNumCores)
+                    continue;
+
+                // B. Memory Calculation
+                // Output Tile
+                int64_t memOut = tileH * tileW * F * bOut;
+
+                // Weights (Full F, C_in, KH, KW)
+                int64_t memWgt = F * C_in * KH * KW * bWgt;
+
+                // Input Tile (Use strideH for Height, strideW for Width)
+                // H_in = (tileH - 1) * strideH + KH
+                // W_in = (tileW - 1) * strideW + KW
+                int64_t tHin = (tileH - 1) * strideH + KH;
+                int64_t tWin = (tileW - 1) * strideW + KW;
+                int64_t memIn = tHin * tWin * C_in * bIn;
+
+                if ((memOut + memWgt + memIn) <= kUsableSPM)
+                {
+                    return {tileH, tileW, 0, true};
+                }
+            }
+        }
+
+        // Strategy B: Channel Tiling (Tile F, keep N, H, W intact)
+        if (idxF != -1)
+        {
+            auto fDivisors = getDivisors(F);
+            for (int64_t tileF : fDivisors)
+            {
+                if (tileF == F)
+                    continue;
+
+                // Memory: Reduced Output, Full Spatial Input, Reduced Weights
+                int64_t memOut = H * W * tileF * bOut;
+
+                // Full Input Spatial Size
+                // H_in = (H - 1) * strideH + KH
+                // W_in = (W - 1) * strideW + KW
+                int64_t fullHIn = (H - 1) * strideH + KH;
+                int64_t fullWIn = (W - 1) * strideW + KW;
+                int64_t memIn = fullHIn * fullWIn * C_in * bIn;
+
+                int64_t memWgt = tileF * C_in * KH * KW * bWgt;
+
+                if ((memOut + memWgt + memIn) <= kUsableSPM)
+                {
+                    return {0, 0, tileF, true};
+                }
+            }
+        }
+
+        return {};
+    }
+
+    LogicalResult applyTileAndFuse(RewriterBase &rewriter, TileAndFuseCandidate candidate, LogicalTileConfig tileConfig)
     {
         // A. Tile the Root (Reverse Tiling)
         // ---------------------------------------------------------
         // Define tile sizes. In production, these should be derived from the 'anchorOp'
         // or passed as pass options.
-        SmallVector<OpFoldResult> tileSizes;
-        tileSizes.push_back(rewriter.getIndexAttr(0));        // N
-        tileSizes.push_back(rewriter.getIndexAttr(0));        // H
-        tileSizes.push_back(rewriter.getIndexAttr(tileSize)); // W (Spatial Tiling)
-        tileSizes.push_back(rewriter.getIndexAttr(tileSize)); // C
+        SmallVector<OpFoldResult> tileSizesAttr;
+        tileSizesAttr.push_back(rewriter.getIndexAttr(0));                // N dimension (not tiled)
+        tileSizesAttr.push_back(rewriter.getIndexAttr(tileConfig.tileF)); // F dimension
+        tileSizesAttr.push_back(rewriter.getIndexAttr(tileConfig.tileH)); // H dimension
+        tileSizesAttr.push_back(rewriter.getIndexAttr(tileConfig.tileW)); // W dimension
 
         scf::SCFTilingOptions options;
-        options.setTileSizes(tileSizes);
+        options.setTileSizes(tileSizesAttr);
 
         // Use scf.forall (Parallel Loop)
         FailureOr<scf::SCFTilingResult> tilingResult =
@@ -196,31 +376,15 @@ struct TileAndFuseLinalgPass : public multivic::impl::TileAndFuseLinalgBase<Tile
         // 1. Analysis
         SmallVector<TileAndFuseCandidate> candidates = findCandidates(funcOp);
 
-        // llvm::outs() << "Found " << candidates.size() << " root operations as candidates for fusion chains.\n";
-        // if (candidates.size() > 0)
-        // {
-        //     for (auto &cand : candidates)
-        //     {
-        //         if (auto rootGeneric = dyn_cast<linalg::GenericOp>(cand.rootOp.getOperation()))
-        //         {
-        //             llvm::outs() << "Root linalg.generic:\n";
-        //             rootGeneric->print(llvm::outs(), OpPrintingFlags().useLocalScope());
-        //             llvm::outs() << "\n";
-        //         }
-        //         if (auto anchorGeneric = dyn_cast<linalg::GenericOp>(cand.anchorOp.getOperation()))
-        //         {
-        //             llvm::outs() << "Anchor linalg.generic:\n";
-        //             anchorGeneric->print(llvm::outs(), OpPrintingFlags().useLocalScope());
-        //             llvm::outs() << "\n";
-        //         }
-        //     }
-        // }
-
         // 2. Transformation
         // Iterate backwards or carefully to avoid invalidating iterators
         for (auto &candidate : candidates)
         {
-            if (failed(applyTileAndFuse(rewriter, candidate)))
+            LogicalTileConfig tileConfig = calculateDynamicTileSizes(candidate.anchorOp);
+            llvm::outs() << "Calculated Tile Sizes: [H = " << tileConfig.tileH << ", W = " << tileConfig.tileW
+                         << ", F = " << tileConfig.tileF << "]" << "\n";
+
+            if (failed(applyTileAndFuse(rewriter, candidate, tileConfig)))
             {
                 // In a real compiler, you might emit a warning or remark here
                 llvm::errs() << "Warning: Failed to tile and fuse candidate root operation.\n";

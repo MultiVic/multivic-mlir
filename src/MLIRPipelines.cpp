@@ -35,17 +35,18 @@ void MLIRPipelines::applyMLIRPipelineWithSplit(mlir::OwningOpRef<mlir::ModuleOp>
             nullptr, [](mlir::Pass *pass, mlir::Operation *op) { return true; }, true, true, false, irSubdir);
     }
 
-    // Hard-coded tileSize for 2D tiling
-    const uint32_t tileSize = 28;
+    std::string tileAndFusePass =
+        "tile-and-fuse-linalg{spm-size=" + std::to_string(hwConfig.workerDSpmSizes[0] - hwConfig.workerStackSizes[0]) +
+        " num-cores=" + std::to_string(hwConfig.workerCoreCount) + "}";
 
     std::string pipelineStr =
         "cse,"
         "func.func(stablehlo-legalize-to-linalg),"
         "func.func(linalg-fuse-elementwise-ops),"
         "canonicalize,"
-        "func.func(tile-and-fuse-linalg{tile-size=" +
-        std::to_string(tileSize) +
-        "}),"
+        "func.func(" +
+        tileAndFusePass +
+        "),"
         "canonicalize,"
         "cse,"
         "custom-bufferization,"
