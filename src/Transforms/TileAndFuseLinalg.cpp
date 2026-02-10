@@ -26,6 +26,19 @@ struct LogicalTileConfig
     bool valid = false;
 };
 
+// Struct to track the "Cost" of a configuration
+struct TileCost
+{
+    int64_t totalTransferBytes = std::numeric_limits<int64_t>::max();
+    int64_t tileMemoryUsage = 0;
+
+    // Sort by lowest transfer cost
+    bool operator<(const TileCost &other) const
+    {
+        return totalTransferBytes < other.totalTransferBytes;
+    }
+};
+
 struct TileAndFuseCandidate
 {
     linalg::LinalgOp rootOp;   // The op to TILE (e.g., Requant)
@@ -150,8 +163,11 @@ struct TileAndFuseLinalgPass : public multivic::impl::TileAndFuseLinalgBase<Tile
         return -1;
     }
 
-    LogicalTileConfig calculateDynamicTileSizes(linalg::LinalgOp op)
+    LogicalTileConfig calculateDynamicTileSizes(TileAndFuseCandidate candidate)
     {
+        linalg::LinalgOp anchorOp = candidate.anchorOp;
+        linalg::LinalgOp rootOp = candidate.rootOp;
+
         int64_t kNumCores = this->numCores;
         int64_t kUsableSPM = this->spmSize - this->reservedSlack;
 
@@ -160,12 +176,12 @@ struct TileAndFuseLinalgPass : public multivic::impl::TileAndFuseLinalgBase<Tile
         // Loops: Batch(0), OutChannel(1), Height(2), Width(3), InChannel(4), KH(5), KW(6)
         // We only tile parallel loops: Batch(0), OutChannel(1), Height(2), Width(3)
 
-        if (op.getDpsInputs().size() < 2 || op.getDpsInits().empty())
+        if (anchorOp.getDpsInputs().size() < 2 || anchorOp.getDpsInits().empty())
             return {};
 
-        Value inputVal = op.getDpsInputs()[0];
-        Value filterVal = op.getDpsInputs()[1];
-        Value outputVal = op.getDpsInits()[0];
+        Value inputVal = anchorOp.getDpsInputs()[0];
+        Value filterVal = anchorOp.getDpsInputs()[1];
+        Value outputVal = anchorOp.getDpsInits()[0];
 
         auto inShape = cast<ShapedType>(inputVal.getType()).getShape();
         auto fltShape = cast<ShapedType>(filterVal.getType()).getShape();
@@ -199,25 +215,31 @@ struct TileAndFuseLinalgPass : public multivic::impl::TileAndFuseLinalgBase<Tile
             strideW = 1;
 
         // Determine Element Sizes
-        int64_t bIn = getElemSize(inputVal);
-        int64_t bWgt = getElemSize(filterVal);
-        int64_t bOut = getElemSize(outputVal);
+        int64_t bIn = getElemSize(anchorOp.getDpsInputs()[0]);
+        int64_t bWgt = getElemSize(anchorOp.getDpsInputs()[1]);
+        int64_t bAcc = getElemSize(anchorOp.getDpsInits()[0]);
+        int64_t bFinal = getElemSize(rootOp.getDpsInits()[0]);
+
+        bool separateOutputBuffer = (rootOp.getOperation() != anchorOp.getOperation());
 
         llvm::outs() << "Conv Dimensions: N=" << N << " F=" << F << " H=" << H << " W=" << W << "\n";
         llvm::outs() << "Conv Parameters: C_in=" << C_in << " KH=" << KH << " KW=" << KW << " StrideH=" << strideH
                      << " StrideW=" << strideW << "\n";
-        llvm::outs() << "Element Sizes (bytes): Input=" << bIn << " Filter=" << bWgt << " Output=" << bOut << "\n";
+        llvm::outs() << "Element Sizes (bytes): Input=" << bIn << " Filter=" << bWgt << " Output=" << bFinal << "\n";
 
         // Map Logical Dims to Loop Indices
-        int idxH = getLoopIndexForDim(op, 2);
-        int idxW = getLoopIndexForDim(op, 3);
-        int idxF = getLoopIndexForDim(op, 1);
+        int idxH = getLoopIndexForDim(anchorOp, 2);
+        int idxW = getLoopIndexForDim(anchorOp, 3);
+        int idxF = getLoopIndexForDim(anchorOp, 1);
 
         if (idxH == -1 || idxW == -1)
             return {};
 
-        int64_t numLoops = op.getNumLoops();
+        int64_t numLoops = anchorOp.getNumLoops();
         SmallVector<int64_t> tileSizes(numLoops, 0);
+
+        LogicalTileConfig bestConfig;
+        TileCost bestCost;
 
         // Strategy A: Spatial Tiling (Tile H and W, keep N and F intact)
         auto hDivisors = getDivisors(H);
@@ -228,27 +250,59 @@ struct TileAndFuseLinalgPass : public multivic::impl::TileAndFuseLinalgBase<Tile
             for (int64_t tileH : hDivisors)
             {
                 // A. Parallelism
-                int64_t totalTiles = (H / tileH) * (W / tileW);
+                int64_t numTilesH = H / tileH;
+                int64_t numTilesW = W / tileW;
+                int64_t totalTiles = numTilesH * numTilesW;
                 if (totalTiles < kNumCores)
                     continue;
 
-                // B. Memory Calculation
-                // Output Tile
-                int64_t memOut = tileH * tileW * F * bOut;
+                if (totalTiles % kNumCores != 0)
+                    continue; // TODO For simplicity, we want to always have full utilization
 
-                // Weights (Full F, C_in, KH, KW)
-                int64_t memWgt = F * C_in * KH * KW * bWgt;
+                // B. Memory Calculation (Per Tile)
+                // 1. Output Buffer (Final result)
+                int64_t sizeFinal = 0;
+                if (separateOutputBuffer)
+                {
+                    sizeFinal = tileH * tileW * F * bFinal;
+                }
 
-                // Input Tile (Use strideH for Height, strideW for Width)
-                // H_in = (tileH - 1) * strideH + KH
-                // W_in = (tileW - 1) * strideW + KW
+                // 2. Accumulator Buffer (Intermediate)
+                // The fusion chain (Conv->Bias->Requant) needs this intermediate buffer in SPM.
+                int64_t sizeAcc = tileH * tileW * F * bAcc;
+
+                // 3. Weights (Full)
+                int64_t sizeWgt = F * C_in * KH * KW * bWgt;
+
+                // 4. Input Tile (With Halo)
                 int64_t tHin = (tileH - 1) * strideH + KH;
                 int64_t tWin = (tileW - 1) * strideW + KW;
-                int64_t memIn = tHin * tWin * C_in * bIn;
+                int64_t sizeIn = tHin * tWin * C_in * bIn;
 
-                if ((memOut + memWgt + memIn) <= kUsableSPM)
+                // Check Fit
+                // Note: We need space for Input + Weights + Accumulator.
+                // The Output buffer usually reuses the Accumulator space or is much smaller.
+                // Conservative check: Sum them all.
+                int64_t totalMem = sizeIn + sizeWgt + sizeAcc + sizeFinal;
+
+                if (totalMem <= kUsableSPM)
                 {
-                    return {tileH, tileW, 0, true};
+                    // C. Cost Calculation (Total Data Movement for Layer)
+                    // Input: Loaded for every tile (redundant halo reads)
+                    int64_t totalIn = totalTiles * sizeIn;
+                    // Weights: Loaded for every tile (assuming no broadcast/multicast opt)
+                    int64_t totalWgt = totalTiles * sizeWgt;
+                    // Output: Copied back to main memory once per tile
+                    int64_t totalOut = totalTiles * sizeFinal;
+
+                    int64_t currentTransfer = totalIn + totalWgt + totalOut;
+
+                    if (currentTransfer < bestCost.totalTransferBytes)
+                    {
+                        bestCost.totalTransferBytes = currentTransfer;
+                        bestCost.tileMemoryUsage = totalMem;
+                        bestConfig = {tileH, tileW, 0, true};
+                    }
                 }
             }
         }
@@ -262,23 +316,41 @@ struct TileAndFuseLinalgPass : public multivic::impl::TileAndFuseLinalgBase<Tile
                 if (tileF == F)
                     continue;
 
-                // Memory: Reduced Output, Full Spatial Input, Reduced Weights
-                int64_t memOut = H * W * tileF * bOut;
+                // Memory: Full Spatial Input, Tiled Weights, Tiled Acc
+                // Note: We process the FULL image in one go, but only a subset of channels.
 
-                // Full Input Spatial Size
-                // H_in = (H - 1) * strideH + KH
-                // W_in = (W - 1) * strideW + KW
-                int64_t fullHIn = (H - 1) * strideH + KH;
-                int64_t fullWIn = (W - 1) * strideW + KW;
-                int64_t memIn = fullHIn * fullWIn * C_in * bIn;
+                int64_t sizeAcc = H * W * tileF * bAcc; // Huge accumulator!
+                int64_t sizeWgt = tileF * C_in * KH * KW * bWgt;
+                int64_t sizeIn = inShape[2] * inShape[3] * C_in * bIn;
 
-                int64_t memWgt = tileF * C_in * KH * KW * bWgt;
+                int64_t totalMem = sizeIn + sizeWgt + sizeAcc;
 
-                if ((memOut + memWgt + memIn) <= kUsableSPM)
+                if (totalMem <= kUsableSPM)
                 {
-                    return {0, 0, tileF, true};
+                    int64_t numTilesF = F / tileF;
+
+                    // Cost:
+                    // Input is loaded once (shared) or reloaded if serialized?
+                    // Assuming simple scheduling: Loaded for each F-tile pass.
+                    int64_t totalIn = numTilesF * sizeIn;
+                    int64_t totalWgt = numTilesF * sizeWgt;
+                    int64_t totalOut = H * W * F * bFinal;
+
+                    int64_t currentTransfer = totalIn + totalWgt + totalOut;
+
+                    if (currentTransfer < bestCost.totalTransferBytes)
+                    {
+                        bestCost.totalTransferBytes = currentTransfer;
+                        bestCost.tileMemoryUsage = totalMem;
+                        bestConfig = {0, 0, tileF, true};
+                    }
                 }
             }
+        }
+
+        if (bestConfig.valid)
+        {
+            return bestConfig;
         }
 
         return {};
@@ -380,7 +452,7 @@ struct TileAndFuseLinalgPass : public multivic::impl::TileAndFuseLinalgBase<Tile
         // Iterate backwards or carefully to avoid invalidating iterators
         for (auto &candidate : candidates)
         {
-            LogicalTileConfig tileConfig = calculateDynamicTileSizes(candidate.anchorOp);
+            LogicalTileConfig tileConfig = calculateDynamicTileSizes(candidate);
             llvm::outs() << "Calculated Tile Sizes: [H = " << tileConfig.tileH << ", W = " << tileConfig.tileW
                          << ", F = " << tileConfig.tileF << "]" << "\n";
 
