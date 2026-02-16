@@ -103,6 +103,10 @@ int main(int argc, char **argv)
         mlir::OwningOpRef<mlir::ModuleOp> managementCoreModule;
 
         mlirPipelines.applyMLIRPipelineWithSplit(module, workerCoresModule, managementCoreModule);
+
+        multivic::produceWCETInformation(managementCoreModule, workerCoresModule,
+                                         outputDir.getValue() + "/wcet_info.csv");
+
         mlirPipelines.applyMLIRPipelineWorkerCores(workerCoresModule);
         mlirPipelines.applyMLIRPipelineManagementCore(managementCoreModule);
 

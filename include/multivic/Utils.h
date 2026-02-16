@@ -33,6 +33,13 @@ void generateObjectFileVectorized(llvm::Module &llvmModule, const std::string &o
                                   const TargetArchEnum targetArch);
 
 void writeLLVMIRToFile(llvm::Module &llvmModule, const std::string &filename);
+
+void produceWCETInformation(mlir::OwningOpRef<mlir::ModuleOp> &managementModule,
+                            mlir::OwningOpRef<mlir::ModuleOp> &workerModule, const std::string &outputFilename);
+
+void addLineWCETInfo(llvm::raw_fd_ostream &wcetInfoFile, const std::string &operationName, const unsigned wcetCycles,
+                     const std::optional<unsigned> startAfterId);
+
 } // namespace multivic
 
 #endif // MULTIVIC_UTILS_H
