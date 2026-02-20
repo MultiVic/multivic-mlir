@@ -13,5 +13,14 @@ def InferKernelAccessAttributesPass : Pass<"infer-kernel-access-attributes", "::
   let constructor = "::mlir::multivic::createInferKernelAccessAttributesPass()";
 }
 
+def ExportSchedulePass : Pass<"export-schedule", "::mlir::ModuleOp"> {
+  let summary = "Export the schedule of operation blocks for multivic to a JSON file, for WCET analysis.";
+  let description = [{
+    Exports the schedule of operation blocks for multivic to a JSON file, for WCET analysis. The pass traverses the operation blocks in the module and generates a JSON representation of their schedule, which can be used for Worst-Case Execution Time (WCET) analysis.
+    Kernel launches and wait for kernel completion are the borders of blocks.
+  }];
+
+  let constructor = "::mlir::multivic::createExportSchedulePass()";
+}
 
 #endif // MULTIVIC_ANALYSIS_PASSES_TD

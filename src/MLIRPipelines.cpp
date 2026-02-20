@@ -186,7 +186,8 @@ void MLIRPipelines::applyMLIRPipelineManagementCore(mlir::OwningOpRef<mlir::Modu
     }
 
     // Define pipeline passes with strings (mlir-opt Syntax)
-    std::string pipeline = "func.func(convert-linalg-to-affine-loops),"
+    std::string pipeline = "export-schedule,"
+                           "func.func(convert-linalg-to-affine-loops),"
                            "lower-affine,"
                            "convert-scf-to-cf,"
                            "convert-arith-to-llvm{index-bitwidth=32},"
