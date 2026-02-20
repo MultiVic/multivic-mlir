@@ -105,7 +105,7 @@ int main(int argc, char **argv)
         mlirPipelines.applyMLIRPipelineWithSplit(module, workerCoresModule, managementCoreModule);
 
         mlirPipelines.applyMLIRPipelineWorkerCores(workerCoresModule);
-        mlirPipelines.applyMLIRPipelineManagementCore(managementCoreModule);
+        mlirPipelines.applyMLIRPipelineManagementCore(managementCoreModule, outputDir.getValue() + "/schedule.json");
 
         llvm::LLVMContext llvmContext;
         std::unique_ptr<llvm::Module> workerCoresLLVMModulePtr =

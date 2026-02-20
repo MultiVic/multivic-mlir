@@ -204,7 +204,7 @@ struct ExportSchedulePass : public multivic::impl::ExportSchedulePassBase<Export
         // Commit the final MC block
         commitComputeBlock();
 
-        exportToJson(scheduleDAG, "schedule.json");
+        exportToJson(scheduleDAG, this->outputFile);
     }
 };
 } // anonymous namespace

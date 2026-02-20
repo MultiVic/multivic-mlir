@@ -10,7 +10,8 @@ class MLIRPipelines
                                     mlir::OwningOpRef<mlir::ModuleOp> &workerCoresModule,
                                     mlir::OwningOpRef<mlir::ModuleOp> &managementCoreModule);
     void applyMLIRPipelineWorkerCores(mlir::OwningOpRef<mlir::ModuleOp> &module);
-    void applyMLIRPipelineManagementCore(mlir::OwningOpRef<mlir::ModuleOp> &module);
+    void applyMLIRPipelineManagementCore(mlir::OwningOpRef<mlir::ModuleOp> &module,
+                                         const std::string &scheduleJsonPath);
 
     void applyMLIRPipelineSingleCore(mlir::OwningOpRef<mlir::ModuleOp> &module);
 

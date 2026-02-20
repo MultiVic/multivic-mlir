@@ -21,6 +21,9 @@ def ExportSchedulePass : Pass<"export-schedule", "::mlir::ModuleOp"> {
   }];
 
   let constructor = "::mlir::multivic::createExportSchedulePass()";
+  let options = [
+    Option<"outputFile", "output-file", "std::string", "\"schedule.json\"", "Output file for the exported schedule in JSON format.">,
+  ];
 }
 
 #endif // MULTIVIC_ANALYSIS_PASSES_TD

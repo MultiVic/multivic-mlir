@@ -161,7 +161,8 @@ void MLIRPipelines::applyMLIRPipelineWorkerCores(mlir::OwningOpRef<mlir::ModuleO
     llvm::outs() << "Successfully applied MLIR Passes for Worker Cores.\n";
 }
 
-void MLIRPipelines::applyMLIRPipelineManagementCore(mlir::OwningOpRef<mlir::ModuleOp> &module)
+void MLIRPipelines::applyMLIRPipelineManagementCore(mlir::OwningOpRef<mlir::ModuleOp> &module,
+                                                    const std::string &scheduleJsonPath)
 {
     mlir::PassManager pm(mlirContextPtr);
     if (enableIntermediateIRFileOutput)
@@ -186,7 +187,8 @@ void MLIRPipelines::applyMLIRPipelineManagementCore(mlir::OwningOpRef<mlir::Modu
     }
 
     // Define pipeline passes with strings (mlir-opt Syntax)
-    std::string pipeline = "export-schedule,"
+    std::string pipeline = "export-schedule{output-file=" + scheduleJsonPath +
+                           "},"
                            "func.func(convert-linalg-to-affine-loops),"
                            "lower-affine,"
                            "convert-scf-to-cf,"
