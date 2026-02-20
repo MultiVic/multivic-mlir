@@ -158,7 +158,7 @@ struct ExportSchedulePass : public multivic::impl::ExportSchedulePassBase<Export
                         std::string dmaId = "mc_dma_" + std::to_string(mcDMACounter++);
                         op.setAttr("multivic.wcet_block_id", builder.getStringAttr(dmaId));
 
-                        scheduleDAG.push_back({dmaId, "MC", "dma", currentDeps, shapeStr, typeStr});
+                        scheduleDAG.push_back({dmaId, "MC", "dma", currentDeps, "", shapeStr, typeStr});
 
                         currentDeps = {dmaId}; // Next block depends on this DMA
                         continue;              // Move to next op
