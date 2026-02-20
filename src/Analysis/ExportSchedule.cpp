@@ -25,6 +25,7 @@ struct DagNode
     std::string core;
     std::string type;
     std::vector<std::string> dependsOn; // List of node IDs this node depends on
+    std::string snippetFile = "";
 
     // Optional DMA fields
     std::string shape = "";
@@ -50,9 +51,9 @@ struct ExportSchedulePass : public multivic::impl::ExportSchedulePassBase<Export
             llvm::json::Object jsonNode{
                 {"id", node.id}, {"core", node.core}, {"type", node.type}, {"depends_on", std::move(deps)}};
 
-            if (node.type == "compute" || node.type == "worker_kernel")
+            if (!node.snippetFile.empty())
             {
-                jsonNode["snippet_file"] = node.id + ".ll";
+                jsonNode["snippet_file"] = node.snippetFile;
             }
 
             if (node.type == "dma")
@@ -111,7 +112,7 @@ struct ExportSchedulePass : public multivic::impl::ExportSchedulePassBase<Export
         auto commitComputeBlock = [&]() {
             if (currentComputeHasOps)
             {
-                scheduleDAG.push_back({currentComputeId, "MC", "compute", currentDeps});
+                scheduleDAG.push_back({currentComputeId, "MC", "compute", currentDeps, currentComputeId + ".ll"});
                 currentDeps = {currentComputeId}; // The next node depends on this compute
                 currentComputeId = "mc_compute_" + std::to_string(++mcComputeCounter);
                 currentComputeHasOps = false;
@@ -177,12 +178,17 @@ struct ExportSchedulePass : public multivic::impl::ExportSchedulePassBase<Export
                         commitComputeBlock();
 
                         auto coreIdAttr = callOp->getAttrOfType<IntegerAttr>("multivic.worker_core_id");
+                        auto kernelIdAttr = callOp->getAttrOfType<IntegerAttr>("multivic.kernel_id");
                         int64_t coreId = coreIdAttr.getInt();
+                        int64_t kernelId = kernelIdAttr.getInt();
+
                         std::string wcBlockId =
                             "wc_" + std::to_string(coreId) + "_kernel_" + std::to_string(wcKernelCounter++);
 
+                        std::string snippetName = "worker_kernel_" + std::to_string(kernelId) + ".ll";
+
                         scheduleDAG.push_back(
-                            {wcBlockId, "WC_" + std::to_string(coreId), "worker_kernel", currentDeps});
+                            {wcBlockId, "WC_" + std::to_string(coreId), "worker_kernel", currentDeps, snippetName});
                         latestWorkerBlock[coreId] = wcBlockId;
                     }
                 }
