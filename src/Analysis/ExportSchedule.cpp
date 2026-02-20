@@ -1,6 +1,7 @@
 #include "multivic/Analysis/Passes.h"
 
 #include "mlir/Dialect/Func/IR/FuncOps.h"
+#include "mlir/Dialect/MemRef/IR/MemRef.h"
 
 #include "llvm/Support/FileSystem.h"
 #include "llvm/Support/FormatVariadic.h"
@@ -24,6 +25,10 @@ struct DagNode
     std::string core;
     std::string type;
     std::vector<std::string> dependsOn; // List of node IDs this node depends on
+
+    // Optional DMA fields
+    std::string shape = "";
+    std::string dataType = "";
 };
 
 struct ExportSchedulePass : public multivic::impl::ExportSchedulePassBase<ExportSchedulePass>
@@ -42,11 +47,20 @@ struct ExportSchedulePass : public multivic::impl::ExportSchedulePassBase<Export
                 deps.push_back(dep);
             }
 
-            llvm::json::Object jsonNode{{"id", node.id},
-                                        {"core", node.core},
-                                        {"type", node.type},
-                                        {"snippet_file", node.id + ".ll"}, // Expected snippet filename
-                                        {"depends_on", std::move(deps)}};
+            llvm::json::Object jsonNode{
+                {"id", node.id}, {"core", node.core}, {"type", node.type}, {"depends_on", std::move(deps)}};
+
+            if (node.type == "compute" || node.type == "worker_kernel")
+            {
+                jsonNode["snippet_file"] = node.id + ".ll";
+            }
+
+            if (node.type == "dma")
+            {
+                jsonNode["shape"] = node.shape;
+                jsonNode["data_type"] = node.dataType;
+            }
+
             jsonDag.push_back(std::move(jsonNode));
         }
 
@@ -82,18 +96,26 @@ struct ExportSchedulePass : public multivic::impl::ExportSchedulePassBase<Export
         Builder builder(module.getContext());
         std::vector<DagNode> scheduleDAG;
 
-        int mcBlockCounter = 0;
+        int mcComputeCounter = 0;
+        int mcDMACounter = 0;
         int wcKernelCounter = 0;
 
         // Tracks the ID of the last kernel launched on each worker core
         std::map<int64_t, std::string> latestWorkerBlock;
+        std::vector<std::string> currentDeps;
 
-        std::string currentMcBlockId = "mc_block_0";
-        std::vector<std::string> currentMcDeps;
+        bool currentComputeHasOps = false;
+        std::string currentComputeId = "mc_compute_0";
 
-        // Helper lambda to commit the current MC block to the DAG
-        auto commitMcBlock = [&]() {
-            scheduleDAG.push_back({currentMcBlockId, "MC", "compute_and_dma", currentMcDeps});
+        // Helper lambda to commit the current MC block to the DAG (Only if the current block contains operations)
+        auto commitComputeBlock = [&]() {
+            if (currentComputeHasOps)
+            {
+                scheduleDAG.push_back({currentComputeId, "MC", "compute", currentDeps});
+                currentDeps = {currentComputeId}; // The next node depends on this compute
+                currentComputeId = "mc_compute_" + std::to_string(++mcComputeCounter);
+                currentComputeHasOps = false;
+            }
         };
 
         // Walk the operations sequentially
@@ -101,54 +123,86 @@ struct ExportSchedulePass : public multivic::impl::ExportSchedulePassBase<Export
         {
             for (Operation &op : block.getOperations())
             {
+                // Detect DMA
+                if (auto copyOp = dyn_cast<memref::CopyOp>(&op))
+                {
+                    auto srcType = cast<MemRefType>(copyOp.getSource().getType());
+                    auto dstType = cast<MemRefType>(copyOp.getTarget().getType());
+
+                    auto isSpm = [](MemRefType type) {
+                        if (auto intAttr = dyn_cast_or_null<IntegerAttr>(type.getMemorySpace()))
+                            return intAttr.getInt() == 1;
+                        return false;
+                    };
+
+                    if (isSpm(srcType) || isSpm(dstType))
+                    {
+                        commitComputeBlock(); // Close out any preceding compute ops
+
+                        // Extract shape into a string "[1, 1, 18, 34]"
+                        std::string shapeStr = "[";
+                        auto shape = srcType.getShape();
+                        for (size_t i = 0; i < shape.size(); ++i)
+                        {
+                            shapeStr += std::to_string(shape[i]);
+                            if (i < shape.size() - 1)
+                                shapeStr += ", ";
+                        }
+                        shapeStr += "]";
+
+                        // Extract data type
+                        std::string typeStr;
+                        llvm::raw_string_ostream(typeStr) << srcType.getElementType();
+
+                        std::string dmaId = "mc_dma_" + std::to_string(mcDMACounter++);
+                        op.setAttr("multivic.wcet_block_id", builder.getStringAttr(dmaId));
+
+                        scheduleDAG.push_back({dmaId, "MC", "dma", currentDeps, shapeStr, typeStr});
+
+                        currentDeps = {dmaId}; // Next block depends on this DMA
+                        continue;              // Move to next op
+                    }
+                }
+
                 // Tag the operation with the current MC block ID
-                op.setAttr("multivic.wcet_block_id", builder.getStringAttr(currentMcBlockId));
+                // If it's not a DMA, it belongs to the current compute block (for now)
+                op.setAttr("multivic.wcet_block_id", builder.getStringAttr(currentComputeId));
+                currentComputeHasOps = true;
 
                 // Check for split point: asynchronous kernel launch
                 if (auto callOp = dyn_cast<func::CallOp>(&op))
                 {
                     if (callOp->hasAttr("multivic.kernel_id"))
                     {
+                        commitComputeBlock();
+
                         auto coreIdAttr = callOp->getAttrOfType<IntegerAttr>("multivic.worker_core_id");
                         int64_t coreId = coreIdAttr.getInt();
-
-                        // Commit the setup phase of the Management Core
-                        commitMcBlock();
-
-                        // Create the worker core node
                         std::string wcBlockId =
                             "wc_" + std::to_string(coreId) + "_kernel_" + std::to_string(wcKernelCounter++);
-                        scheduleDAG.push_back(
-                            {wcBlockId, "WC_" + std::to_string(coreId), "kernel", {currentMcBlockId}});
-                        latestWorkerBlock[coreId] = wcBlockId;
 
-                        // Start a new MC block after the kernel launch
-                        currentMcDeps = {currentMcBlockId};
-                        currentMcBlockId = "mc_block_" + std::to_string(++mcBlockCounter);
+                        scheduleDAG.push_back(
+                            {wcBlockId, "WC_" + std::to_string(coreId), "worker_kernel", currentDeps});
+                        latestWorkerBlock[coreId] = wcBlockId;
                     }
                 }
 
                 // Check for split point B: Synchronization/Wait
                 else if (op.getName().getStringRef() == "multivic.wait_worker")
                 {
+                    commitComputeBlock();
+
                     auto coreIdAttr = op.getAttrOfType<IntegerAttr>("worker_core_id");
                     int64_t coreId = coreIdAttr.getInt();
 
-                    // Commit the MC work that happened *before* the wait
-                    commitMcBlock();
-
-                    // The new MC block depends on the worker block that just finished and the previous MC block
-                    currentMcDeps = {currentMcBlockId, latestWorkerBlock[coreId]};
-                    currentMcBlockId = "mc_block_" + std::to_string(++mcBlockCounter);
-
-                    // Overwrite the attribute on the wait operation, it acts as a barrier and belongs to the new block
-                    op.setAttr("multivic.wcet_block_id", builder.getStringAttr(currentMcBlockId));
+                    // Next node requires the MC's previous step AND the worker kernel to finish
+                    currentDeps.push_back(latestWorkerBlock[coreId]);
                 }
             }
         }
 
         // Commit the final MC block
-        commitMcBlock();
+        commitComputeBlock();
 
         exportToJson(scheduleDAG, "schedule.json");
     }
