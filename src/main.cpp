@@ -104,9 +104,6 @@ int main(int argc, char **argv)
 
         mlirPipelines.applyMLIRPipelineWithSplit(module, workerCoresModule, managementCoreModule);
 
-        multivic::produceWCETInformation(managementCoreModule, workerCoresModule,
-                                         outputDir.getValue() + "/wcet_info.csv");
-
         mlirPipelines.applyMLIRPipelineWorkerCores(workerCoresModule);
         mlirPipelines.applyMLIRPipelineManagementCore(managementCoreModule);
 
