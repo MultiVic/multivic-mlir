@@ -41,6 +41,11 @@ static llvm::cl::opt<bool> enableVectorization("enable-vectorization",
                                                llvm::cl::desc("Enable vectorization optimizations where applicable"),
                                                llvm::cl::init(false));
 
+static llvm::cl::opt<bool> enableWCETInfo(
+    "enable-wcet-info",
+    llvm::cl::desc("Enable WCET info generation (schedule.json and LLVMIR snippets for WCET analysis)"),
+    llvm::cl::init(false));
+
 int main(int argc, char **argv)
 {
     llvm::cl::ParseCommandLineOptions(argc, argv, "StableHLO to Linalg converter\n");
@@ -105,7 +110,8 @@ int main(int argc, char **argv)
         mlirPipelines.applyMLIRPipelineWithSplit(module, workerCoresModule, managementCoreModule);
 
         mlirPipelines.applyMLIRPipelineWorkerCores(workerCoresModule);
-        mlirPipelines.applyMLIRPipelineManagementCore(managementCoreModule, outputDir.getValue() + "/schedule.json");
+        mlirPipelines.applyMLIRPipelineManagementCore(managementCoreModule, enableWCETInfo.getValue(),
+                                                      outputDir.getValue() + "/schedule.json");
 
         llvm::LLVMContext llvmContext;
         std::unique_ptr<llvm::Module> workerCoresLLVMModulePtr =

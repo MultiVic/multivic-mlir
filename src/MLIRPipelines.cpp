@@ -161,7 +161,7 @@ void MLIRPipelines::applyMLIRPipelineWorkerCores(mlir::OwningOpRef<mlir::ModuleO
     llvm::outs() << "Successfully applied MLIR Passes for Worker Cores.\n";
 }
 
-void MLIRPipelines::applyMLIRPipelineManagementCore(mlir::OwningOpRef<mlir::ModuleOp> &module,
+void MLIRPipelines::applyMLIRPipelineManagementCore(mlir::OwningOpRef<mlir::ModuleOp> &module, bool enableWCETInfo,
                                                     const std::string &scheduleJsonPath)
 {
     mlir::PassManager pm(mlirContextPtr);
@@ -187,17 +187,18 @@ void MLIRPipelines::applyMLIRPipelineManagementCore(mlir::OwningOpRef<mlir::Modu
     }
 
     // Define pipeline passes with strings (mlir-opt Syntax)
-    std::string pipeline = "export-schedule{output-file=" + scheduleJsonPath +
-                           "},"
-                           "func.func(convert-linalg-to-affine-loops),"
-                           "lower-affine,"
-                           "convert-scf-to-cf,"
-                           "convert-arith-to-llvm{index-bitwidth=32},"
-                           "convert-math-to-llvm,"
-                           "convert-cf-to-llvm{index-bitwidth=32},"
-                           "convert-multivic-to-llvm{index-bitwidth=32},"
-                           "finalize-memref-to-llvm{index-bitwidth=32},"
-                           "convert-func-to-llvm{index-bitwidth=32},";
+
+    std::string pipeline = enableWCETInfo ? "export-schedule{output-file=" + scheduleJsonPath + "}," : "";
+
+    pipeline += "func.func(convert-linalg-to-affine-loops),"
+                "lower-affine,"
+                "convert-scf-to-cf,"
+                "convert-arith-to-llvm{index-bitwidth=32},"
+                "convert-math-to-llvm,"
+                "convert-cf-to-llvm{index-bitwidth=32},"
+                "convert-multivic-to-llvm{index-bitwidth=32},"
+                "finalize-memref-to-llvm{index-bitwidth=32},"
+                "convert-func-to-llvm{index-bitwidth=32},";
 
     pipeline += "lower-worker-calls-to-launch-commands{index-bitwidth=32" + addrString + "},";
 
