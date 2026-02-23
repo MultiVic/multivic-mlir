@@ -165,11 +165,6 @@ struct ExportSchedulePass : public multivic::impl::ExportSchedulePassBase<Export
                     }
                 }
 
-                // Tag the operation with the current MC block ID
-                // If it's not a DMA, it belongs to the current compute block (for now)
-                op.setAttr("multivic.wcet_block_id", builder.getStringAttr(currentComputeId));
-                currentComputeHasOps = true;
-
                 // Check for split point: asynchronous kernel launch
                 if (auto callOp = dyn_cast<func::CallOp>(&op))
                 {
@@ -187,14 +182,23 @@ struct ExportSchedulePass : public multivic::impl::ExportSchedulePassBase<Export
 
                         std::string snippetName = "worker_kernel_" + std::to_string(kernelId) + ".ll";
 
+                        op.setAttr("multivic.wcet_block_id", builder.getStringAttr(wcBlockId));
+
                         scheduleDAG.push_back(
                             {wcBlockId, "WC_" + std::to_string(coreId), "worker_kernel", currentDeps, snippetName});
                         latestWorkerBlock[coreId] = wcBlockId;
+
+                        continue;
                     }
                 }
 
+                // Tag the operation with the current MC block ID
+                // If it's not a DMA, it belongs to the current compute block (for now)
+                op.setAttr("multivic.wcet_block_id", builder.getStringAttr(currentComputeId));
+                currentComputeHasOps = true;
+
                 // Check for split point B: Synchronization/Wait
-                else if (op.getName().getStringRef() == "multivic.wait_worker")
+                if (op.getName().getStringRef() == "multivic.wait_worker")
                 {
                     commitComputeBlock();
 
