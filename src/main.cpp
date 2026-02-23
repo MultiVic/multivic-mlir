@@ -119,8 +119,6 @@ int main(int argc, char **argv)
         std::unique_ptr<llvm::Module> managementCoreLLVMModulePtr =
             multivic::convertMLIRToLLVMIR(&context, &llvmContext, managementCoreModule);
 
-        multivic::exportWorkerKernelSnippets(workerCoresModule, outputDir.getValue() + "/worker_kernel_snippets");
-
         if (intermediateIRDir.getValue() != "")
         {
             multivic::writeLLVMIRToFile(*workerCoresLLVMModulePtr, intermediateIRDir.getValue() + "/worker_module.ll");
@@ -140,6 +138,9 @@ int main(int argc, char **argv)
             multivic::generateObjectFile(*workerCoresLLVMModulePtr, outputDir.getValue() + "/worker_core_module.o",
                                          targetArch.getValue());
         }
+
+        multivic::exportWorkerKernelSnippets(*workerCoresLLVMModulePtr,
+                                             outputDir.getValue() + "/worker_kernel_snippets");
 
         // Save optimized IR after vectorization for inspection
         if (intermediateIRDir.getValue() != "")

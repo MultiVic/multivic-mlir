@@ -32,7 +32,9 @@
 #include "mlir/IR/OwningOpRef.h"
 #include "llvm/IR/LLVMContext.h"
 #include "llvm/IR/Module.h"
+#include "llvm/Support/Regex.h"
 #include "llvm/Support/raw_ostream.h"
+#include "llvm/Transforms/Utils/Cloning.h"
 
 using namespace mlir;
 
@@ -267,6 +269,72 @@ void exportWorkerKernelSnippets(OwningOpRef<ModuleOp> &moduleRef, const std::str
         // Export to a .ll file
         std::string filename = outputDir + "/worker_kernel_" + std::to_string(kernelId) + ".ll";
         writeLLVMIRToFile(*llvmModule, filename);
+    }
+}
+
+void exportWorkerKernelSnippets(llvm::Module &optModule, const std::string &outputDir)
+{
+    // Collect all kernel IDs based on the function names
+    std::vector<std::string> kernelNames;
+    llvm::Regex kernelRegex("^worker_kernel_([0-Globals]+)$");
+
+    for (llvm::Function &F : optModule)
+    {
+        if (kernelRegex.match(F.getName()))
+        {
+            kernelNames.push_back(F.getName().str());
+        }
+    }
+
+    // Create snippet for each kernel
+    for (const std::string &kernelName : kernelNames)
+    {
+        std::string wrapperName = kernelName + "_wrapper";
+
+        // 1. Clone the entire optimized module to preserve globals, types, and target triples
+        std::unique_ptr<llvm::Module> snippetModule = llvm::CloneModule(optModule);
+
+        // 2. Strip out the bodies of everything EXCEPT our kernel and its wrapper
+        for (llvm::Function &F : *snippetModule)
+        {
+            if (F.isDeclaration())
+                continue; // Already just a declaration
+
+            if (F.getName() != kernelName && F.getName() != wrapperName)
+            {
+                // Delete the body, turning it into an external declaration.
+                // This keeps the snippet compilable/analyzable if the kernel somehow
+                // references external functions, without bloating the WCET snippet.
+                F.deleteBody();
+            }
+        }
+
+        // 3. Remove unnecessary global variables
+        // Add any other runtime-specific globals to this list as needed
+        std::vector<std::string> globalsToRemove = {"kernel_table", "kernel_table_size"};
+
+        for (const std::string &globalName : globalsToRemove)
+        {
+            if (llvm::GlobalVariable *GV = snippetModule->getNamedGlobal(globalName))
+            {
+                // Crucial: The kernel_table references the wrapper function.
+                // We must drop its references before erasing it to avoid LLVM assertion failures.
+                GV->dropAllReferences();
+                GV->eraseFromParent();
+            }
+        }
+
+        // Create output directory if it doesn't exist
+        std::error_code ec = llvm::sys::fs::create_directories(outputDir);
+        if (ec)
+        {
+            llvm::errs() << "Failed to create output directory: " << ec.message() << "\n";
+        }
+
+        // Export to a .ll file
+        std::string kernelId = kernelName.substr(14);
+        std::string filename = outputDir + "/worker_kernel_" + kernelId + ".ll";
+        writeLLVMIRToFile(*snippetModule, filename);
     }
 }
 
