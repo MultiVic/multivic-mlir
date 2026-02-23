@@ -119,6 +119,8 @@ int main(int argc, char **argv)
         std::unique_ptr<llvm::Module> managementCoreLLVMModulePtr =
             multivic::convertMLIRToLLVMIR(&context, &llvmContext, managementCoreModule);
 
+        multivic::exportWorkerKernelSnippets(workerCoresModule, outputDir.getValue() + "/worker_kernel_snippets");
+
         if (intermediateIRDir.getValue() != "")
         {
             multivic::writeLLVMIRToFile(*workerCoresLLVMModulePtr, intermediateIRDir.getValue() + "/worker_module.ll");

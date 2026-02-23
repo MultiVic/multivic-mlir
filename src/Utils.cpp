@@ -28,6 +28,14 @@
 #include "llvm/Passes/OptimizationLevel.h"
 #include "llvm/Passes/PassBuilder.h"
 
+#include "mlir/Dialect/LLVMIR/LLVMDialect.h"
+#include "mlir/IR/OwningOpRef.h"
+#include "llvm/IR/LLVMContext.h"
+#include "llvm/IR/Module.h"
+#include "llvm/Support/raw_ostream.h"
+
+using namespace mlir;
+
 namespace multivic
 {
 
@@ -206,6 +214,60 @@ void writeLLVMIRToFile(llvm::Module &llvmModule, const std::string &filename)
     }
     llvmModule.print(llvmIRFile, nullptr);
     llvm::outs() << "Wrote intermediate LLVM IR to: " << filename << "\n";
+}
+
+void exportWorkerKernelSnippets(OwningOpRef<ModuleOp> &moduleRef, const std::string &outputDir)
+{
+    ModuleOp workerDomain = moduleRef.get();
+
+    SymbolTable symbolTable(workerDomain);
+
+    // Iterate over all functions in the worker domain
+    for (auto funcOp : workerDomain.getOps<LLVM::LLVMFuncOp>())
+    {
+        StringAttr funcNameAttr = funcOp.getSymNameAttr();
+        if (!funcOp->hasAttr("multivic.worker_kernel"))
+            continue; // Skip non-worker-kernel functions
+
+        auto kernelIdAttr = funcOp->getAttrOfType<IntegerAttr>("multivic.kernel_id");
+        if (!kernelIdAttr)
+            continue; // Skip if kernel_id attribute is missing
+        int64_t kernelId = kernelIdAttr.getInt();
+
+        std::string kernelName = funcNameAttr.getValue().str();
+        std::string wrapperName = kernelName + "_wrapper";
+
+        // Find the corresponding wrapper function
+        auto wrapperFuncOp = symbolTable.lookup<LLVM::LLVMFuncOp>(wrapperName);
+        if (!wrapperFuncOp)
+        {
+            llvm::errs() << "Warning: No wrapper function found for worker kernel: " << kernelName << "\n";
+        }
+
+        // Create a temporary module and clone the functions into the module
+        OwningOpRef<ModuleOp> tempModule = ModuleOp::create(funcOp.getLoc());
+        OpBuilder builder(tempModule->getBodyRegion());
+        builder.insert(funcOp.clone());
+        if (wrapperFuncOp)
+        {
+            builder.insert(wrapperFuncOp.clone());
+        }
+
+        // Translate the temporary module to LLVM IR
+        llvm::LLVMContext llvmContext;
+        std::unique_ptr<llvm::Module> llvmModule = convertMLIRToLLVMIR(funcOp.getContext(), &llvmContext, tempModule);
+
+        // Create output directory if it doesn't exist
+        std::error_code ec = llvm::sys::fs::create_directories(outputDir);
+        if (ec)
+        {
+            llvm::errs() << "Failed to create output directory: " << ec.message() << "\n";
+        }
+
+        // Export to a .ll file
+        std::string filename = outputDir + "/worker_kernel_" + std::to_string(kernelId) + ".ll";
+        writeLLVMIRToFile(*llvmModule, filename);
+    }
 }
 
 } // namespace multivic

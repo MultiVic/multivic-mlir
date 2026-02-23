@@ -34,6 +34,8 @@ void generateObjectFileVectorized(llvm::Module &llvmModule, const std::string &o
 
 void writeLLVMIRToFile(llvm::Module &llvmModule, const std::string &filename);
 
+void exportWorkerKernelSnippets(mlir::OwningOpRef<mlir::ModuleOp> &workerModule, const std::string &outputDir);
+
 } // namespace multivic
 
 #endif // MULTIVIC_UTILS_H
