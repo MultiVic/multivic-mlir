@@ -338,4 +338,58 @@ void exportWorkerKernelSnippets(llvm::Module &optModule, const std::string &outp
     }
 }
 
+void exportManagementComputeSnippets(llvm::Module &llvmModule, const std::string &outputDir)
+{
+    std::vector<std::string> computeNames;
+    llvm::Regex computeRegex("^mc_compute_([0-9]+)$");
+
+    // Collect all compute block function names
+    for (llvm::Function &F : llvmModule)
+    {
+        if (computeRegex.match(F.getName().str()))
+        {
+            computeNames.push_back(F.getName().str());
+        }
+    }
+
+    // Extract a snippet for each compute block
+    for (const std::string &computeName : computeNames)
+    {
+
+        // Clone the whole optimized module to preserve globals and types
+        std::unique_ptr<llvm::Module> snippetModule = llvm::CloneModule(llvmModule);
+
+        // Strip out the bodies of all OTHER functions
+        for (llvm::Function &F : *snippetModule)
+        {
+            if (F.isDeclaration())
+                continue;
+
+            if (F.getName() != computeName)
+            {
+                // By deleting the body, the @model function and worker kernels
+                // become mere declarations, keeping the file clean.
+                F.deleteBody();
+            }
+        }
+
+        // Promote linkage so the WCET tool can use it as an entry point
+        if (llvm::Function *targetF = snippetModule->getFunction(computeName))
+        {
+            targetF->setLinkage(llvm::GlobalValue::ExternalLinkage);
+        }
+
+        // Create output directory if it doesn't exist
+        std::error_code ec = llvm::sys::fs::create_directories(outputDir);
+        if (ec)
+        {
+            llvm::errs() << "Failed to create output directory: " << ec.message() << "\n";
+        }
+
+        // Export to .ll file
+        std::string filename = outputDir + "/" + computeName + ".ll";
+        writeLLVMIRToFile(*snippetModule, filename);
+    }
+}
+
 } // namespace multivic

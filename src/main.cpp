@@ -142,6 +142,11 @@ int main(int argc, char **argv)
         multivic::exportWorkerKernelSnippets(*workerCoresLLVMModulePtr,
                                              outputDir.getValue() + "/worker_kernel_snippets");
 
+        std::unique_ptr<llvm::Module> managementCoreLLVMModuleWCETInfoPtr =
+            multivic::convertMLIRToLLVMIR(&context, &llvmContext, managementCoreModuleWCETInfo);
+        multivic::exportManagementComputeSnippets(*managementCoreLLVMModuleWCETInfoPtr,
+                                                  outputDir.getValue() + "/management_compute_snippets");
+
         // Save optimized IR after vectorization for inspection
         if (intermediateIRDir.getValue() != "")
         {
