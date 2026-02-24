@@ -97,6 +97,7 @@ struct InsertExplicitDataMovementsPass
             IntegerAttr coreIdAttr = builder.getI64IntegerAttr(coreIdVal);
 
             SmallVector<Value> newOperands;
+            SmallVector<std::pair<Value, Value>> copyInPairs; // {Src(Host), Dst(SPM)}
             SmallVector<Value> spmBuffersToDealloc;
             SmallVector<std::pair<Value, Value>> copyOutPairs; // {Src(SPM), Dst(Host)}
 
@@ -147,7 +148,7 @@ struct InsertExplicitDataMovementsPass
                 // ---------------------------------------------------------
                 if (accessMode == "read" || accessMode == "read_write")
                 {
-                    builder.create<memref::CopyOp>(callOp.getLoc(), hostArg, spmBuf);
+                    copyInPairs.push_back({hostArg, spmBuf});
                 }
 
                 // Track for Copy Out
@@ -155,6 +156,11 @@ struct InsertExplicitDataMovementsPass
                 {
                     copyOutPairs.push_back({spmBuf, hostArg});
                 }
+            }
+
+            for (auto [src, dst] : copyInPairs)
+            {
+                builder.create<memref::CopyOp>(callOp.getLoc(), src, dst);
             }
 
             // 2. Create New Call
