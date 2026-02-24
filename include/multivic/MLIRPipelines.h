@@ -6,6 +6,7 @@ class MLIRPipelines
 {
   public:
     MLIRPipelines(mlir::MLIRContext *mlirContextPtr, const std::string &intermediateIRDir);
+
     void applyMLIRPipelineWithSplit(mlir::OwningOpRef<mlir::ModuleOp> &module,
                                     mlir::OwningOpRef<mlir::ModuleOp> &workerCoresModule,
                                     mlir::OwningOpRef<mlir::ModuleOp> &managementCoreModule);

@@ -41,11 +41,6 @@ static llvm::cl::opt<bool> enableVectorization("enable-vectorization",
                                                llvm::cl::desc("Enable vectorization optimizations where applicable"),
                                                llvm::cl::init(false));
 
-static llvm::cl::opt<bool> enableWCETInfo(
-    "enable-wcet-info",
-    llvm::cl::desc("Enable WCET info generation (schedule.json and LLVMIR snippets for WCET analysis)"),
-    llvm::cl::init(false));
-
 int main(int argc, char **argv)
 {
     llvm::cl::ParseCommandLineOptions(argc, argv, "StableHLO to Linalg converter\n");
@@ -106,11 +101,16 @@ int main(int argc, char **argv)
 
         mlir::OwningOpRef<mlir::ModuleOp> workerCoresModule;
         mlir::OwningOpRef<mlir::ModuleOp> managementCoreModule;
+        mlir::OwningOpRef<mlir::ModuleOp> managementCoreModuleWCETInfo;
 
         mlirPipelines.applyMLIRPipelineWithSplit(module, workerCoresModule, managementCoreModule);
 
+        // Clone managementModule to have modifications for WCET estimation separate
+        managementCoreModuleWCETInfo = mlir::cast<mlir::ModuleOp>(managementCoreModule->clone());
+
         mlirPipelines.applyMLIRPipelineWorkerCores(workerCoresModule);
-        mlirPipelines.applyMLIRPipelineManagementCore(managementCoreModule, enableWCETInfo.getValue(),
+        mlirPipelines.applyMLIRPipelineManagementCore(managementCoreModule, false, "");
+        mlirPipelines.applyMLIRPipelineManagementCore(managementCoreModuleWCETInfo, true,
                                                       outputDir.getValue() + "/schedule.json");
 
         llvm::LLVMContext llvmContext;

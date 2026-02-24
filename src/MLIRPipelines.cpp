@@ -168,6 +168,11 @@ void MLIRPipelines::applyMLIRPipelineManagementCore(mlir::OwningOpRef<mlir::Modu
     if (enableIntermediateIRFileOutput)
     {
         std::string irSubdir = intermediateIRDir + "/management_core";
+        if (enableWCETInfo)
+        {
+            irSubdir += "_wcet_info";
+        }
+
         writeMLIRModuleToFile(*module, irSubdir, "input_management_core.mlir");
         pm.enableIRPrintingToFileTree(
             nullptr, [](mlir::Pass *pass, mlir::Operation *op) { return true; }, true, true, false, irSubdir);
@@ -187,7 +192,6 @@ void MLIRPipelines::applyMLIRPipelineManagementCore(mlir::OwningOpRef<mlir::Modu
     }
 
     // Define pipeline passes with strings (mlir-opt Syntax)
-
     std::string pipeline = enableWCETInfo ? "export-schedule{output-file=" + scheduleJsonPath + "}," : "";
 
     pipeline += "func.func(convert-linalg-to-affine-loops),"
