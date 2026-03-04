@@ -100,123 +100,92 @@ class ConvolutionStrategy : public TilingStrategy
             return {};
 
         int64_t numLoops = anchorLinalgOp.getNumLoops();
-        SmallVector<int64_t> tileSizes(numLoops, 0);
 
         TileCost bestCost;
 
-        // Strategy A: Spatial Tiling (Tile H and W, keep N and F intact)
+        // Unified Hybrid Tiling Strategy
+        // Explores all combinations of tiling H, W, and F dimensions
+        // Pure spatial tiling (tileF=F), pure channel tiling (tileH=H, tileW=W),
+        // and hybrid tiling are all covered by this single strategy
+        if (idxF == -1)
+            return {}; // Need valid channel dimension index
+
         auto hDivisors = getDivisors(H);
         auto wDivisors = getDivisors(W);
+        auto fDivisors = getDivisors(F);
 
-        for (int64_t tileW : wDivisors)
+        for (int64_t tileF : fDivisors)
         {
-            for (int64_t tileH : hDivisors)
+            for (int64_t tileW : wDivisors)
             {
-                // A. Parallelism
-                int64_t numTilesH = H / tileH;
-                int64_t numTilesW = W / tileW;
-                int64_t totalTiles = numTilesH * numTilesW;
-                if (totalTiles < numCores)
-                    continue;
-
-                if (totalTiles % numCores != 0)
-                    continue; // TODO For simplicity, we want to always have full utilization
-
-                // B. Memory Calculation (Per Tile)
-                // 1. Output Buffer (Final result)
-                int64_t sizeFinal = 0;
-                if (separateOutputBuffer)
+                for (int64_t tileH : hDivisors)
                 {
-                    sizeFinal = tileH * tileW * F * bFinal;
-                }
-
-                // 2. Accumulator Buffer (Intermediate)
-                // The fusion chain (Conv->Bias->Requant) needs this intermediate buffer in SPM.
-                int64_t sizeAcc = tileH * tileW * F * bAcc;
-
-                // 3. Weights (Full)
-                int64_t sizeWgt = F * C_in * KH * KW * bWgt;
-
-                // 4. Input Tile (With Halo)
-                int64_t tHin = (tileH - 1) * strideH + KH;
-                int64_t tWin = (tileW - 1) * strideW + KW;
-                int64_t sizeIn = tHin * tWin * C_in * bIn;
-
-                // Check Fit
-                // Note: We need space for Input + Weights + Accumulator.
-                // The Output buffer usually reuses the Accumulator space or is much smaller.
-                // Conservative check: Sum them all.
-                int64_t totalMem = sizeIn + sizeWgt + sizeAcc + sizeFinal;
-
-                if (totalMem <= usableSPM)
-                {
-                    // C. Cost Calculation (Total Data Movement for Layer)
-                    // Input: Loaded for every tile (redundant halo reads)
-                    int64_t totalIn = totalTiles * sizeIn;
-                    // Weights: Loaded for every tile (assuming no broadcast/multicast opt)
-                    int64_t totalWgt = totalTiles * sizeWgt;
-                    // Output: Copied back to main memory once per tile
-                    int64_t totalOut = totalTiles * sizeFinal;
-
-                    int64_t currentTransfer = totalIn + totalWgt + totalOut;
-
-                    if (currentTransfer < bestCost.totalTransferBytes)
-                    {
-                        bestCost.totalTransferBytes = currentTransfer;
-                        bestCost.valid = true;
-
-                        // Map logical tile sizes to loop indices
-                        tileSizes[idxH] = tileH;
-                        tileSizes[idxW] = tileW;
-                        bestCost.loopTileSizes = tileSizes;
-                    }
-                }
-            }
-        }
-
-        // Strategy B: Channel Tiling (Tile F, keep N, H, W intact)
-        if (idxF != -1)
-        {
-            auto fDivisors = getDivisors(F);
-            for (int64_t tileF : fDivisors)
-            {
-                if (tileF == F)
-                    continue;
-
-                // Memory: Full Spatial Input, Tiled Weights, Tiled Acc
-                // Note: We process the FULL image in one go, but only a subset of channels.
-
-                int64_t sizeAcc = H * W * tileF * bAcc; // Huge accumulator!
-                int64_t sizeWgt = tileF * C_in * KH * KW * bWgt;
-                int64_t sizeIn = inShape[2] * inShape[3] * C_in * bIn;
-
-                int64_t totalMem = sizeIn + sizeWgt + sizeAcc;
-
-                if (totalMem <= usableSPM)
-                {
+                    // A. Parallelism
+                    int64_t numTilesH = H / tileH;
+                    int64_t numTilesW = W / tileW;
                     int64_t numTilesF = F / tileF;
+                    int64_t totalTiles = numTilesH * numTilesW * numTilesF;
 
-                    // Cost:
-                    // Input is loaded once (shared) or reloaded if serialized?
-                    // Assuming simple scheduling: Loaded for each F-tile pass.
-                    int64_t totalIn = numTilesF * sizeIn;
-                    int64_t totalWgt = numTilesF * sizeWgt;
-                    int64_t totalOut = H * W * F * bFinal;
+                    if (totalTiles < numCores)
+                        continue;
 
-                    int64_t currentTransfer = totalIn + totalWgt + totalOut;
-
-                    if (currentTransfer < bestCost.totalTransferBytes)
+                    // B. Memory Calculation (Per Tile)
+                    // 1. Output Buffer (Final result)
+                    int64_t sizeFinal = 0;
+                    if (separateOutputBuffer)
                     {
-                        bestCost.totalTransferBytes = currentTransfer;
-                        bestCost.valid = true;
+                        sizeFinal = tileH * tileW * tileF * bFinal;
+                    }
 
-                        // Map logical tile sizes to loop indices
-                        tileSizes[idxF] = tileF;
-                        bestCost.loopTileSizes = tileSizes;
+                    // 2. Accumulator Buffer (Intermediate)
+                    int64_t sizeAcc = tileH * tileW * tileF * bAcc;
+
+                    // 3. Weights (Tiled by output channels)
+                    int64_t sizeWgt = tileF * C_in * KH * KW * bWgt;
+
+                    // 4. Input Tile (With Halo, full input channels)
+                    int64_t tHin = (tileH - 1) * strideH + KH;
+                    int64_t tWin = (tileW - 1) * strideW + KW;
+                    int64_t sizeIn = tHin * tWin * C_in * bIn;
+
+                    // Check Fit
+                    int64_t totalMem = sizeIn + sizeWgt + sizeAcc + sizeFinal;
+
+                    if (totalMem <= usableSPM)
+                    {
+                        // C. Cost Calculation (Total Data Movement for Layer)
+                        // Input: Loaded for every spatial tile, reused across channel tiles
+                        int64_t totalIn = (numTilesH * numTilesW) * numTilesF * sizeIn;
+                        // Weights: Loaded for every tile
+                        int64_t totalWgt = totalTiles * sizeWgt;
+                        // Output: Written once per tile
+                        int64_t totalOut = totalTiles * sizeFinal;
+
+                        int64_t currentTransfer = totalIn + totalWgt + totalOut;
+
+                        if (currentTransfer < bestCost.totalTransferBytes)
+                        {
+                            bestCost.totalTransferBytes = currentTransfer;
+                            bestCost.valid = true;
+
+                            // Map logical tile sizes to loop indices
+                            SmallVector<int64_t> tileSizes(numLoops, 0);
+                            tileSizes[idxH] = tileH;
+                            tileSizes[idxW] = tileW;
+                            tileSizes[idxF] = tileF;
+                            bestCost.loopTileSizes = tileSizes;
+                        }
                     }
                 }
             }
         }
+
+        llvm::outs() << "Best Tile Config: [";
+        for (size_t i = 0; i < bestCost.loopTileSizes.size(); ++i)
+        {
+            llvm::outs() << bestCost.loopTileSizes[i] << (i < bestCost.loopTileSizes.size() - 1 ? ", " : "");
+        }
+        llvm::outs() << "]\n";
 
         return bestCost;
     }
