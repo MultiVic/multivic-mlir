@@ -189,43 +189,4 @@ class ConvolutionStrategy : public TilingStrategy
 
         return bestCost;
     }
-
-  private:
-    // Helper to get element size in bytes for a specific value
-    int64_t getElemSize(Value v) const
-    {
-        auto type = cast<ShapedType>(v.getType());
-        return std::max((int64_t)1, (int64_t)type.getElementType().getIntOrFloatBitWidth() / 8);
-    }
-
-    // Helper: Find loop index for a dimension in the output map
-    int getLoopIndexForDim(linalg::LinalgOp op, int dimIdx) const
-    {
-        // We inspect the map for the Output (DpsInit)
-        // DpsInits starts after DpsInputs. Usually it's the last operand.
-        auto map = op.getIndexingMapsArray().back(); // Assumes single output
-        auto expr = map.getResult(dimIdx);
-        if (auto dimExpr = dyn_cast<AffineDimExpr>(expr))
-        {
-            return dimExpr.getPosition();
-        }
-        return -1;
-    }
-
-    // Helper function to get divisors of a dimension, descending order
-    SmallVector<int64_t> getDivisors(int64_t dim) const
-    {
-        SmallVector<int64_t> divisors;
-        for (int64_t i = 1; i * i <= dim; ++i)
-        {
-            if (dim % i == 0)
-            {
-                divisors.push_back(i);
-                if (i * i != dim)
-                    divisors.push_back(dim / i);
-            }
-        }
-        std::sort(divisors.begin(), divisors.end(), std::greater<int64_t>());
-        return divisors;
-    }
 };
