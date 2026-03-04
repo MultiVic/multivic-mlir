@@ -12,6 +12,7 @@
 #include "mlir/Parser/Parser.h"
 #include "stablehlo/conversions/linalg/transforms/Passes.h"
 #include "stablehlo/dialect/Register.h"
+#include "stablehlo/transforms/optimization/Passes.h"
 #include "llvm/Support/CommandLine.h"
 
 static llvm::cl::opt<std::string> inputFilename(llvm::cl::Positional, llvm::cl::desc("<input mlir file>"),
@@ -57,6 +58,7 @@ int main(int argc, char **argv)
 
     mlir::registerAllPasses();
     mlir::stablehlo::registerStablehloLinalgTransformsPasses();
+    mlir::stablehlo::registerOptimizationPasses();
 
     mlir::multivic::registerMultivicAnalysisPasses();
     mlir::multivic::registerMultivicTransformsPasses();

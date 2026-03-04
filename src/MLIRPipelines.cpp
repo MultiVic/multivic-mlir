@@ -40,15 +40,16 @@ void MLIRPipelines::applyMLIRPipelineWithSplit(mlir::OwningOpRef<mlir::ModuleOp>
         " num-cores=" + std::to_string(hwConfig.workerCoreCount) + "}";
 
     std::string pipelineStr =
-        "cse,"
+        "func.func(stablehlo-target-independent-optimization),"
+        "func.func(canonicalize,cse),"
         "func.func(stablehlo-legalize-to-linalg),"
-        "func.func(linalg-fuse-elementwise-ops),"
+        "cse,"
         "canonicalize,"
         "func.func(" +
         tileAndFusePass +
         "),"
-        "canonicalize,"
         "cse,"
+        "canonicalize,"
         "custom-bufferization,"
         "buffer-results-to-out-params{hoist-static-allocs=true}," // Important to run this before the
                                                                   // insert-explicit-data-movements pass (to
