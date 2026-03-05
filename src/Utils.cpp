@@ -214,7 +214,45 @@ void writeLLVMIRToFile(llvm::Module &llvmModule, const std::string &filename)
         llvm::errs() << "Failed to open LLVM IR output file: " << ec.message() << "\n";
         exit(1);
     }
-    llvmModule.print(llvmIRFile, nullptr);
+
+    // Clone the module to avoid modifying the original
+    std::unique_ptr<llvm::Module> clonedModule = llvm::CloneModule(llvmModule);
+
+    // Elide large constant initializers (weights) to reduce file size
+    const size_t LARGE_CONSTANT_THRESHOLD = 64; // elements
+    for (llvm::GlobalVariable &GV : clonedModule->globals())
+    {
+        if (!GV.isConstant() || !GV.hasInitializer())
+            continue;
+
+        llvm::Constant *initializer = GV.getInitializer();
+
+        // Check if this is a large constant array/vector/struct
+        if (auto *constDataArray = llvm::dyn_cast<llvm::ConstantDataArray>(initializer))
+        {
+            if (constDataArray->getNumElements() > LARGE_CONSTANT_THRESHOLD)
+            {
+                // Replace with zeroinitializer to preserve type info
+                GV.setInitializer(llvm::Constant::getNullValue(GV.getValueType()));
+            }
+        }
+        else if (auto *constArray = llvm::dyn_cast<llvm::ConstantArray>(initializer))
+        {
+            if (constArray->getNumOperands() > LARGE_CONSTANT_THRESHOLD)
+            {
+                GV.setInitializer(llvm::Constant::getNullValue(GV.getValueType()));
+            }
+        }
+        else if (auto *constVector = llvm::dyn_cast<llvm::ConstantVector>(initializer))
+        {
+            if (constVector->getNumOperands() > LARGE_CONSTANT_THRESHOLD)
+            {
+                GV.setInitializer(llvm::Constant::getNullValue(GV.getValueType()));
+            }
+        }
+    }
+
+    clonedModule->print(llvmIRFile, nullptr);
     llvm::outs() << "Wrote intermediate LLVM IR to: " << filename << "\n";
 }
 
