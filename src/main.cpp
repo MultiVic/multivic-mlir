@@ -43,6 +43,12 @@ static llvm::cl::opt<bool> enableVectorization("enable-vectorization",
                                                llvm::cl::desc("Enable vectorization optimizations where applicable"),
                                                llvm::cl::init(false));
 
+static llvm::cl::opt<bool> enableWCETInfo(
+    "enable-wcet-info",
+    llvm::cl::desc(
+        "Enables an additional MLIR pipeline which extracts schedule information and snippets for WCET estimation"),
+    llvm::cl::init(false));
+
 int main(int argc, char **argv)
 {
     llvm::cl::ParseCommandLineOptions(argc, argv, "StableHLO to Linalg converter\n");
@@ -114,8 +120,12 @@ int main(int argc, char **argv)
 
         mlirPipelines.applyMLIRPipelineWorkerCores(workerCoresModule);
         mlirPipelines.applyMLIRPipelineManagementCore(managementCoreModule, false, "");
-        mlirPipelines.applyMLIRPipelineManagementCore(managementCoreModuleWCETInfo, true,
-                                                      outputDir.getValue() + "/schedule.json");
+
+        if (enableWCETInfo)
+        {
+            mlirPipelines.applyMLIRPipelineManagementCore(managementCoreModuleWCETInfo, true,
+                                                          outputDir.getValue() + "/schedule.json");
+        }
 
         llvm::LLVMContext llvmContext;
         std::unique_ptr<llvm::Module> workerCoresLLVMModulePtr =
@@ -143,13 +153,16 @@ int main(int argc, char **argv)
                                          targetArch.getValue());
         }
 
-        multivic::exportWorkerKernelSnippets(*workerCoresLLVMModulePtr,
-                                             outputDir.getValue() + "/worker_kernel_snippets");
+        if (enableWCETInfo)
+        {
+            multivic::exportWorkerKernelSnippets(*workerCoresLLVMModulePtr,
+                                                 outputDir.getValue() + "/worker_kernel_snippets");
 
-        std::unique_ptr<llvm::Module> managementCoreLLVMModuleWCETInfoPtr =
-            multivic::convertMLIRToLLVMIR(&context, &llvmContext, managementCoreModuleWCETInfo);
-        multivic::exportManagementComputeSnippets(*managementCoreLLVMModuleWCETInfoPtr,
-                                                  outputDir.getValue() + "/management_compute_snippets");
+            std::unique_ptr<llvm::Module> managementCoreLLVMModuleWCETInfoPtr =
+                multivic::convertMLIRToLLVMIR(&context, &llvmContext, managementCoreModuleWCETInfo);
+            multivic::exportManagementComputeSnippets(*managementCoreLLVMModuleWCETInfoPtr,
+                                                      outputDir.getValue() + "/management_compute_snippets");
+        }
 
         // Save optimized IR after vectorization for inspection
         if (intermediateIRDir.getValue() != "")
