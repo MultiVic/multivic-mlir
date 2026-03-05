@@ -107,6 +107,7 @@ target_link_libraries(mvm_compile PRIVATE
   
   MLIRRegisterAllDialects # TODO currently linking all dialects, reduce to necessary ones later
   MLIRRegisterAllPasses # TODO currently linking all passes, reduce to necessary ones later
+  MLIRRegisterAllExtensions # TODO currently linking all extension interfaces, reduce to necessary ones later
   MLIRParser
   MLIRPass
   MLIRIR

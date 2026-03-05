@@ -41,6 +41,7 @@ void MLIRPipelines::applyMLIRPipelineWithSplit(mlir::OwningOpRef<mlir::ModuleOp>
 
     std::string pipelineStr =
         "func.func(stablehlo-target-independent-optimization),"
+        "inline, "
         "func.func(canonicalize,cse),"
         "func.func(stablehlo-legalize-to-linalg),"
         "cse,"

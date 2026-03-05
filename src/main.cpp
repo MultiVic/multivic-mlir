@@ -8,6 +8,7 @@
 
 #include "mlir/Dialect/Func/IR/FuncOps.h"
 #include "mlir/InitAllDialects.h"
+#include "mlir/InitAllExtensions.h"
 #include "mlir/InitAllPasses.h"
 #include "mlir/Parser/Parser.h"
 #include "stablehlo/conversions/linalg/transforms/Passes.h"
@@ -53,6 +54,7 @@ int main(int argc, char **argv)
     // TODO register only necessary dialects, to reduce binary size, currently not clear which ones are
     // necessary
     mlir::registerAllDialects(registry);
+    mlir::registerAllExtensions(registry);
     mlir::stablehlo::registerAllDialects(registry);
     registry.insert<mlir::multivic::MultiVicDialect>();
 
