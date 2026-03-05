@@ -2,6 +2,7 @@
 
 // #include "mlir/Conversion/LLVMCommon/LoweringOptions.h"
 #include "mlir/Conversion/Passes.h"
+#include "mlir/IR/OperationSupport.h"
 #include "mlir/Pass/PassManager.h"
 #include "mlir/Pass/PassRegistry.h"
 #include "mlir/Transforms/Passes.h"
@@ -31,8 +32,10 @@ void MLIRPipelines::applyMLIRPipelineWithSplit(mlir::OwningOpRef<mlir::ModuleOp>
     {
         std::string irSubdir = intermediateIRDir + "/initial";
         writeMLIRModuleToFile(*module, irSubdir, "input.mlir");
+        mlir::OpPrintingFlags flags;
+        flags.elideLargeElementsAttrs(16);
         pm.enableIRPrintingToFileTree(
-            nullptr, [](mlir::Pass *pass, mlir::Operation *op) { return true; }, true, true, false, irSubdir);
+            nullptr, [](mlir::Pass *pass, mlir::Operation *op) { return true; }, true, true, false, irSubdir, flags);
     }
 
     std::string tileAndFusePass =
@@ -125,8 +128,10 @@ void MLIRPipelines::applyMLIRPipelineWorkerCores(mlir::OwningOpRef<mlir::ModuleO
     {
         std::string irSubdir = intermediateIRDir + "/worker_cores";
         writeMLIRModuleToFile(*module, irSubdir, "input_worker_cores.mlir");
+        mlir::OpPrintingFlags flags;
+        flags.elideLargeElementsAttrs(16);
         pm.enableIRPrintingToFileTree(
-            nullptr, [](mlir::Pass *pass, mlir::Operation *op) { return true; }, true, true, false, irSubdir);
+            nullptr, [](mlir::Pass *pass, mlir::Operation *op) { return true; }, true, true, false, irSubdir, flags);
     }
 
     // Define pipeline passes with strings (mlir-opt Syntax)
@@ -176,8 +181,10 @@ void MLIRPipelines::applyMLIRPipelineManagementCore(mlir::OwningOpRef<mlir::Modu
         }
 
         writeMLIRModuleToFile(*module, irSubdir, "input_management_core.mlir");
+        mlir::OpPrintingFlags flags;
+        flags.elideLargeElementsAttrs(16);
         pm.enableIRPrintingToFileTree(
-            nullptr, [](mlir::Pass *pass, mlir::Operation *op) { return true; }, true, true, false, irSubdir);
+            nullptr, [](mlir::Pass *pass, mlir::Operation *op) { return true; }, true, true, false, irSubdir, flags);
     }
 
     std::string addrString = "";
@@ -247,7 +254,10 @@ void MLIRPipelines::writeMLIRModuleToFile(const mlir::ModuleOp &module, const st
         exit(1);
     }
 
-    module->print(outputFile);
+    // Use OpPrintingFlags to elide large element attributes (weights)
+    mlir::OpPrintingFlags flags;
+    flags.elideLargeElementsAttrs(16);
+    module->print(outputFile, flags);
 }
 
 void MLIRPipelines::applyMLIRPipelineSingleCore(mlir::OwningOpRef<mlir::ModuleOp> &module)
@@ -257,8 +267,10 @@ void MLIRPipelines::applyMLIRPipelineSingleCore(mlir::OwningOpRef<mlir::ModuleOp
     {
         std::string irSubdir = intermediateIRDir + "/single_core";
         writeMLIRModuleToFile(*module, irSubdir, "input.mlir");
+        mlir::OpPrintingFlags flags;
+        flags.elideLargeElementsAttrs(16);
         pm.enableIRPrintingToFileTree(
-            nullptr, [](mlir::Pass *pass, mlir::Operation *op) { return true; }, true, true, false, irSubdir);
+            nullptr, [](mlir::Pass *pass, mlir::Operation *op) { return true; }, true, true, false, irSubdir, flags);
     }
 
     // Define pipeline passes with strings (mlir-opt Syntax)
