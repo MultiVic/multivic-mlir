@@ -147,6 +147,22 @@ def main(args):
         sample_input = (x,)
     elif args.model == "mobilenet_v1":
         model = MobileNetV1(3, 1000)
+        # Initialize weights with random values
+        for m in model.modules():
+            if isinstance(m, nn.Conv2d):
+                nn.init.kaiming_normal_(m.weight, mode='fan_out', nonlinearity='relu')
+                if m.bias is not None:
+                    nn.init.constant_(m.bias, 0)
+            elif isinstance(m, nn.BatchNorm2d):
+                # Use random initialization for gamma (weight) and beta (bias)
+                nn.init.uniform_(m.weight, 0.5, 1.5)  # Random values between 0.5 and 1.5
+                nn.init.uniform_(m.bias, -0.5, 0.5)   # Random values between -0.5 and 0.5
+                # Initialize running statistics with non-trivial values
+                nn.init.uniform_(m.running_mean, -0.5, 0.5)  # Random mean
+                nn.init.uniform_(m.running_var, 0.5, 2.0)    # Random variance > 0
+            elif isinstance(m, nn.Linear):
+                nn.init.normal_(m.weight, 0, 0.01)
+                nn.init.constant_(m.bias, 0)
         x = torch.arange(3*224*224, dtype=torch.float32).reshape(1, 3, 224, 224)
         sample_input = (x,)
         
