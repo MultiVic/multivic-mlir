@@ -58,6 +58,14 @@ struct TileAndFuseLinalgPass : public multivic::impl::TileAndFuseLinalgBase<Tile
                     break; // Branching? Stop.
                 Operation *user = *currentOp->getUsers().begin();
 
+                // Allow looking through shape-only operations (collapse/expand)
+                // These are just view changes with no computation
+                if (isa<tensor::CollapseShapeOp, tensor::ExpandShapeOp>(user))
+                {
+                    currentOp = user;
+                    continue;
+                }
+
                 if (!isa<linalg::LinalgOp>(user))
                     break; // Not a Linalg op? Stop.
 
@@ -92,7 +100,8 @@ struct TileAndFuseLinalgPass : public multivic::impl::TileAndFuseLinalgBase<Tile
         return isa<linalg::LinalgOp>(producerOp);
     }
 
-    LogicalResult applyTileAndFuse(RewriterBase &rewriter, TileAndFuseCandidate candidate, const TileCost &config)
+    LogicalResult applyTileAndFuse(RewriterBase &rewriter, TileAndFuseCandidate candidate, const TileCost &config,
+                                   const std::vector<std::unique_ptr<TilingStrategy>> &strategies)
     {
         // A. Tile the Root (Reverse Tiling)
         // ---------------------------------------------------------
@@ -136,12 +145,34 @@ struct TileAndFuseLinalgPass : public multivic::impl::TileAndFuseLinalgBase<Tile
                 if (!producer)
                     continue;
 
-                // 1. Check if we crossed the boundary (e.g. padding)
-                // If it's a slice (from tiling), look through it to the original producer
+                // Look through shape-only operations and slices to find the actual producer
                 Operation *originalProducer = producer;
+                OpOperand *operandToFuse = &operand;
+
+                // Look through extract_slice (created by tiling)
                 if (auto sliceOp = dyn_cast<tensor::ExtractSliceOp>(producer))
                 {
                     originalProducer = sliceOp.getSource().getDefiningOp();
+                    // Still use the original operand for fusion
+                }
+
+                // Look through collapse/expand shape to find computational producer
+                while (originalProducer)
+                {
+                    if (auto collapseOp = dyn_cast<tensor::CollapseShapeOp>(originalProducer))
+                    {
+                        // Move to the producer of the shape op
+                        operandToFuse = &collapseOp->getOpOperand(0);
+                        originalProducer = operandToFuse->get().getDefiningOp();
+                        continue;
+                    }
+                    if (auto expandOp = dyn_cast<tensor::ExpandShapeOp>(originalProducer))
+                    {
+                        operandToFuse = &expandOp->getOpOperand(0);
+                        originalProducer = operandToFuse->get().getDefiningOp();
+                        continue;
+                    }
+                    break; // Not a shape op, stop looking through
                 }
 
                 if (!originalProducer || !shouldFuseProducer(originalProducer))
@@ -150,7 +181,7 @@ struct TileAndFuseLinalgPass : public multivic::impl::TileAndFuseLinalgBase<Tile
                 // 2. Perform the Fusion
                 // fuseProducerOfTensor pulls the producer INSIDE the loop.
                 // It returns the new fused op (and potentially a new slice op).
-                FailureOr<linalg::FusionInfo> fusionRes = linalg::fuseProducerOfTensor(rewriter, operand);
+                FailureOr<linalg::FusionInfo> fusionRes = linalg::fuseProducerOfTensor(rewriter, *operandToFuse);
 
                 if (succeeded(fusionRes))
                 {
@@ -159,7 +190,16 @@ struct TileAndFuseLinalgPass : public multivic::impl::TileAndFuseLinalgBase<Tile
                     // This gives you the recursive "Chain" fusion (Requant -> Bias -> Conv).
                     if (fusionRes->fusedProducer)
                     {
-                        opsToFuse.push_back(fusionRes->fusedProducer);
+                        // Check if this producer matches a tiling strategy (e.g., Conv)
+                        // If so, don't continue fusing its producers - it's a "fusion boundary"
+                        // This prevents fusing a subsequent conv into the BN/ReLU of the previous conv.
+                        bool isAnchorOp =
+                            llvm::any_of(strategies, [&](auto &s) { return s->match(fusionRes->fusedProducer); });
+
+                        if (!isAnchorOp)
+                        {
+                            opsToFuse.push_back(fusionRes->fusedProducer);
+                        }
                     }
                 }
             }
@@ -206,7 +246,7 @@ struct TileAndFuseLinalgPass : public multivic::impl::TileAndFuseLinalgBase<Tile
             // Apply
             if (config.valid)
             {
-                if (failed(applyTileAndFuse(rewriter, candidate, config)))
+                if (failed(applyTileAndFuse(rewriter, candidate, config, strategies)))
                 {
                     // In a real compiler, you might emit a warning or remark here
                     llvm::errs() << "Warning: Failed to tile and fuse candidate root operation.\n";
