@@ -42,6 +42,24 @@ void MLIRPipelines::applyMLIRPipelineWithSplit(mlir::OwningOpRef<mlir::ModuleOp>
         "tile-and-fuse-linalg{spm-size=" + std::to_string(hwConfig.workerDSpmSizes[0] - hwConfig.workerStackSizes[0]) +
         " num-cores=" + std::to_string(hwConfig.workerCoreCount) + "}";
 
+    // Build static-spm-allocation pass options from hardware config
+    std::string staticSpmPass = "static-spm-allocation{";
+    {
+        std::string globalAddrs = "dspm-global-addresses=";
+        std::string spmSizes = "dspm-sizes=";
+        std::string stacks = "stack-sizes=";
+        std::string heapOffs = "heap-offsets=";
+        for (size_t i = 0; i < hwConfig.workerCoreCount; ++i)
+        {
+            std::string sep = (i == 0) ? "" : ",";
+            globalAddrs += sep + std::to_string(hwConfig.workerDSpmGlobalAddresses[i]);
+            spmSizes += sep + std::to_string(hwConfig.workerDSpmSizes[i]);
+            stacks += sep + std::to_string(hwConfig.workerStackSizes[i]);
+            heapOffs += sep + std::to_string(hwConfig.workerDSpmHeapOffsets[i]);
+        }
+        staticSpmPass += globalAddrs + " " + spmSizes + " " + stacks + " " + heapOffs + "}";
+    }
+
     std::string pipelineStr =
         "func.func(stablehlo-target-independent-optimization),"
         "inline, "
@@ -71,7 +89,9 @@ void MLIRPipelines::applyMLIRPipelineWithSplit(mlir::OwningOpRef<mlir::ModuleOp>
         "func.func(bubble-up-kernel-calls),"
         "canonicalize,"
         "func.func(spm-buffer-reuse),"
-        "canonicalize,"
+        "canonicalize," +
+        staticSpmPass +
+        ","
         "assign-kernel-ids,"
         // "func.func(decompose-strided-copies),"
         "func.func(expand-strided-metadata),"

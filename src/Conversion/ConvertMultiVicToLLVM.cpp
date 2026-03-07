@@ -46,24 +46,35 @@ struct AllocSPMOpLowering : public ConvertOpToLLVMPattern<multivic::AllocSPMOp>
             return op.emitError("multivic.alloc_spm lowering only supports static shapes");
         }
 
-        // Calculate size
-        int64_t numElements = memRefType.getNumElements();
-        unsigned elementByteWidth = memRefType.getElementType().getIntOrFloatBitWidth() / 8;
-        int64_t totalSizeInBytes = numElements * elementByteWidth;
-
-        Value sizeValue = rewriter.create<LLVM::ConstantOp>(
-            loc, typeConverter->convertType(rewriter.getIndexType()),
-            rewriter.getIntegerAttr(typeConverter->convertType(rewriter.getIndexType()), totalSizeInBytes));
-
-        // Call to custom SPM allocation function
+        // Obtain raw pointer: either from a static address or a runtime allocation call
+        Value rawPtr;
         Type voidPtrType = LLVM::LLVMPointerType::get(getContext());
         Type indexType = typeConverter->convertType(rewriter.getIndexType());
-        Type int16Type = IntegerType::get(getContext(), 16);
 
-        LLVM::ConstantOp coreId =
-            rewriter.create<LLVM::ConstantOp>(loc, int16Type, op->getAttrOfType<IntegerAttr>("worker_core_id"));
-        LLVM::LLVMFuncOp allocFunc = getOrInsertFunc(op, "alloc_spm", voidPtrType, {indexType, int16Type}, rewriter);
-        Value rawPtr = rewriter.create<LLVM::CallOp>(loc, allocFunc, ValueRange{sizeValue, coreId}).getResult();
+        if (auto staticAddrAttr = op->getAttrOfType<IntegerAttr>("static_address"))
+        {
+            // Static allocation: use inttoptr with the precomputed address
+            Value addrConst = rewriter.create<LLVM::ConstantOp>(
+                loc, indexType, rewriter.getIntegerAttr(indexType, staticAddrAttr.getInt()));
+            rawPtr = rewriter.create<LLVM::IntToPtrOp>(loc, voidPtrType, addrConst);
+        }
+        else
+        {
+            // Dynamic allocation: call runtime alloc_spm function
+            int64_t numElements = memRefType.getNumElements();
+            unsigned elementByteWidth = memRefType.getElementType().getIntOrFloatBitWidth() / 8;
+            int64_t totalSizeInBytes = numElements * elementByteWidth;
+
+            Value sizeValue =
+                rewriter.create<LLVM::ConstantOp>(loc, indexType, rewriter.getIntegerAttr(indexType, totalSizeInBytes));
+
+            Type int16Type = IntegerType::get(getContext(), 16);
+            LLVM::ConstantOp coreId =
+                rewriter.create<LLVM::ConstantOp>(loc, int16Type, op->getAttrOfType<IntegerAttr>("worker_core_id"));
+            LLVM::LLVMFuncOp allocFunc =
+                getOrInsertFunc(op, "alloc_spm", voidPtrType, {indexType, int16Type}, rewriter);
+            rawPtr = rewriter.create<LLVM::CallOp>(loc, allocFunc, ValueRange{sizeValue, coreId}).getResult();
+        }
 
         // Address Space cast (ptr -> ptr)
         unsigned memSpace = 0;

@@ -17,6 +17,7 @@ struct HardwareConfig
     std::vector<uint64_t> workerDSpmLocalAddresses;
     std::vector<uint64_t> workerDSpmGlobalAddresses;
     std::vector<uint64_t> workerDSpmSizes;
+    std::vector<uint64_t> workerDSpmHeapOffsets;
     std::vector<uint64_t> workerStackSizes;
     std::vector<uint32_t> workerVregLengths;
 
@@ -27,8 +28,9 @@ struct HardwareConfig
 
     HardwareConfig()
         : workerCoreCount(0), workerISpmLocalAddresses(), workerISpmGlobalAddresses(), workerISpmSizes(),
-          workerDSpmLocalAddresses(), workerDSpmGlobalAddresses(), workerDSpmSizes(), workerStackSizes(),
-          workerVregLengths(), managementMainMemoryAddress(0), managementMainMemorySize(0), managementStackSize(0)
+          workerDSpmLocalAddresses(), workerDSpmGlobalAddresses(), workerDSpmSizes(), workerDSpmHeapOffsets(),
+          workerStackSizes(), workerVregLengths(), managementMainMemoryAddress(0), managementMainMemorySize(0),
+          managementStackSize(0)
     {
     }
 
@@ -68,8 +70,9 @@ struct MainMemoryConfig
 struct WorkerCoreDefaults
 {
     uint64_t stackSize;
+    uint64_t heapOffset;
     uint32_t vregLength;
-    WorkerCoreDefaults() : stackSize(0), vregLength(0)
+    WorkerCoreDefaults() : stackSize(0), heapOffset(0), vregLength(0)
     {
     }
 };
@@ -80,8 +83,9 @@ struct WorkerCoreEntry
     SpmConfig iSpm;
     SpmConfig dSpm;
     uint64_t stackSize;
+    uint64_t heapOffset;
     uint32_t vregLength;
-    WorkerCoreEntry() : id(0), stackSize(0), vregLength(0)
+    WorkerCoreEntry() : id(0), stackSize(0), heapOffset(0), vregLength(0)
     {
     }
 };
@@ -125,6 +129,7 @@ template <> struct MappingTraits<WorkerCoreDefaults>
     static void mapping(IO &io, WorkerCoreDefaults &defaults)
     {
         io.mapRequired("stack-size", defaults.stackSize);
+        io.mapOptional("heap-offset", defaults.heapOffset, static_cast<uint64_t>(0));
         io.mapRequired("vreg-length", defaults.vregLength);
     }
 };
@@ -137,6 +142,7 @@ template <> struct MappingTraits<WorkerCoreEntry>
         io.mapRequired("i-spm", entry.iSpm);
         io.mapRequired("d-spm", entry.dSpm);
         io.mapOptional("stack-size", entry.stackSize);
+        io.mapOptional("heap-offset", entry.heapOffset);
         io.mapOptional("vreg-length", entry.vregLength);
     }
 };
@@ -190,6 +196,7 @@ template <> struct MappingTraits<multivic::HardwareConfig>
         config.workerDSpmLocalAddresses.clear();
         config.workerDSpmGlobalAddresses.clear();
         config.workerDSpmSizes.clear();
+        config.workerDSpmHeapOffsets.clear();
         config.workerStackSizes.clear();
         config.workerVregLengths.clear();
 
@@ -203,7 +210,9 @@ template <> struct MappingTraits<multivic::HardwareConfig>
             config.workerDSpmSizes.push_back(core.dSpm.size);
 
             uint64_t stackSize = core.stackSize ? core.stackSize : workerCores.defaults.stackSize;
+            uint64_t heapOffset = core.heapOffset ? core.heapOffset : workerCores.defaults.heapOffset;
             uint32_t vregLength = core.vregLength ? core.vregLength : workerCores.defaults.vregLength;
+            config.workerDSpmHeapOffsets.push_back(heapOffset);
             config.workerStackSizes.push_back(stackSize);
             config.workerVregLengths.push_back(vregLength);
         }

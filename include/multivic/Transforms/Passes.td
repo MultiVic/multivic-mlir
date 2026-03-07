@@ -166,4 +166,34 @@ def SPMBufferReuse : Pass<"spm-buffer-reuse", "::mlir::func::FuncOp"> {
   let constructor = "::mlir::multivic::createSPMBufferReusePass()";
 }
 
+def StaticSPMAllocation : Pass<"static-spm-allocation", "::mlir::ModuleOp"> {
+  let summary = "Assign static addresses to scratchpad memory allocations.";
+  let description = [{
+    Analyzes buffer liveness and assigns static addresses to scratchpad memory
+    allocations, replacing dynamic runtime allocation with compile-time computed
+    addresses. Uses a first-fit liveness-based allocator that reuses freed memory
+    regions when buffer lifetimes do not overlap.
+
+    Each alloc_spm operation is annotated with a `static_address` attribute
+    containing the computed global address. All corresponding dealloc_spm
+    operations are erased since memory management becomes fully static.
+
+    The subsequent convert-multivic-to-llvm pass recognizes the `static_address`
+    attribute and emits an inttoptr instead of a runtime allocation call.
+  }];
+
+  let constructor = "::mlir::multivic::createStaticSPMAllocationPass()";
+
+  let options = [
+    ListOption<"dSpmGlobalAddresses", "dspm-global-addresses", "unsigned",
+               "Global addresses of the worker core D-SPMs">,
+    ListOption<"dSpmSizes", "dspm-sizes", "unsigned",
+               "Sizes of the worker core D-SPMs in bytes">,
+    ListOption<"stackSizes", "stack-sizes", "unsigned",
+               "Stack sizes reserved in each worker core D-SPM">,
+    ListOption<"heapOffsets", "heap-offsets", "unsigned",
+               "Heap start offsets within each worker core D-SPM (bytes from D-SPM base)">
+  ];
+}
+
 #endif // MULTIVIC_TRANSFORMS_PASSES_TD

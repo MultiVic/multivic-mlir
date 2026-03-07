@@ -2,6 +2,7 @@ worker_cores:
   defaults:
     stack-size: 16384 # 16 KiB
     vreg-length: 512
+    heap-offset: 0x6000 # 24 KiB for other data sections in SPM (e.g., global variables, constants)
   cores:
     - id: 0
       i-spm:
