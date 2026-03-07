@@ -120,8 +120,9 @@ struct OutlineWorkerCoreComputationsPass
             }
 
             // Policy: Keep View/Shape logic on Management Core to produce "Tiles".
+            // Also keep CopyOp outside to handle initialization before kernel calls.
             //
-            if (isa<memref::SubViewOp, memref::CastOp, memref::AllocOp>(op))
+            if (isa<memref::SubViewOp, memref::CastOp, memref::AllocOp, memref::CopyOp>(op))
             {
                 opsToStay.insert(&op);
             }
