@@ -1,6 +1,7 @@
 #include "launch_kernel.h"
 #include "command_interface.h"
 #include "memcopy.h"
+#include "profiling.h"
 
 #ifndef CMD_IFACE_ADDR_GLOBAL
 #error "CMD_IFACE_ADDR_GLOBAL not defined! Check Makefile."
@@ -9,6 +10,8 @@
 #ifndef CMD_IFACE_OFFSET
 #error "CMD_IFACE_OFFSET not defined! Check Makefile."
 #endif
+
+#define PROFILING_ENABLED
 
 void launch_kernel(uint32_t kernel_id, void *args_ptr, size_t args_size, uint16_t core_id)
 {
@@ -37,6 +40,10 @@ void launch_kernel(uint32_t kernel_id, void *args_ptr, size_t args_size, uint16_
     CMD_IFACE->kernel_id = kernel_id;
 
     CMD_IFACE->status = CMD_READY;
+
+#ifdef PROFILING_ENABLED
+    writeStamp(0x00, core_id); // Profiling: Stamp kernel launch with core ID
+#endif
 }
 
 void wait_for_kernel_completion(uint16_t core_id)
