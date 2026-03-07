@@ -48,6 +48,10 @@ void launch_kernel(uint32_t kernel_id, void *args_ptr, size_t args_size, uint16_
 
 void wait_for_kernel_completion(uint16_t core_id)
 {
+#ifdef PROFILING_ENABLED
+    writeStamp(0x04, core_id); // Profiling: Reached wait and waiting for core with ID
+#endif
+
     CommandInterface *CMD_IFACE =
         (CommandInterface *)((uint32_t)CMD_IFACE_ADDR_GLOBAL + core_id * (uint32_t)CMD_IFACE_OFFSET);
 
