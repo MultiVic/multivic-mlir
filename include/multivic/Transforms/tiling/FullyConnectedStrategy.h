@@ -1,6 +1,9 @@
 #pragma once
 #include "multivic/Transforms/tiling/Tiling.h"
 
+#undef DEBUG_TYPE
+#define DEBUG_TYPE "tile-and-fuse-linalg"
+
 class FullyConnectedStrategy : public TilingStrategy
 {
   public:
@@ -63,8 +66,9 @@ class FullyConnectedStrategy : public TilingStrategy
 
         bool separateOutputBuffer = (rootOp != anchorOp);
 
-        llvm::outs() << "FC Dimensions: M=" << M << " N=" << N << " K=" << K << "\n";
-        llvm::outs() << "Element Sizes (bytes): Input=" << bIn << " Weights=" << bWgt << " Output=" << bFinal << "\n";
+        LLVM_DEBUG(llvm::dbgs() << "FC Dimensions: M=" << M << " N=" << N << " K=" << K << "\n");
+        LLVM_DEBUG(llvm::dbgs() << "Element Sizes (bytes): Input=" << bIn << " Weights=" << bWgt << " Output=" << bFinal
+                                << "\n");
 
         // Map Logical Dims to Loop Indices
         // Output is [M, N], so dim 0 -> loop for M, dim 1 -> loop for N
@@ -154,21 +158,23 @@ class FullyConnectedStrategy : public TilingStrategy
             }
         }
 
-        if (bestCost.valid)
-        {
-            llvm::outs() << "Best FC Tile Config: [";
-            for (size_t i = 0; i < bestCost.loopTileSizes.size(); ++i)
+        LLVM_DEBUG({
+            if (bestCost.valid)
             {
-                llvm::outs() << bestCost.loopTileSizes[i] << (i < bestCost.loopTileSizes.size() - 1 ? ", " : "");
+                llvm::dbgs() << "Best FC Tile Config: [";
+                for (size_t i = 0; i < bestCost.loopTileSizes.size(); ++i)
+                {
+                    llvm::dbgs() << bestCost.loopTileSizes[i] << (i < bestCost.loopTileSizes.size() - 1 ? ", " : "");
+                }
+                llvm::dbgs() << "]\n";
+                llvm::dbgs() << "  Tiles: M=" << (M / bestCost.loopTileSizes[idxM])
+                             << " N=" << (N / bestCost.loopTileSizes[idxN]) << "\n";
             }
-            llvm::outs() << "]\n";
-            llvm::outs() << "  Tiles: M=" << (M / bestCost.loopTileSizes[idxM])
-                         << " N=" << (N / bestCost.loopTileSizes[idxN]) << "\n";
-        }
-        else
-        {
-            llvm::outs() << "FC: No valid tiling found for SPM size " << usableSPM << "\n";
-        }
+            else
+            {
+                llvm::dbgs() << "FC: No valid tiling found for SPM size " << usableSPM << "\n";
+            }
+        });
 
         return bestCost;
     }

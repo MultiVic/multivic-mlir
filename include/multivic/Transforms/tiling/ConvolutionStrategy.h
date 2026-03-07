@@ -1,6 +1,9 @@
 #pragma once
 #include "multivic/Transforms/tiling/Tiling.h"
 
+#undef DEBUG_TYPE
+#define DEBUG_TYPE "tile-and-fuse-linalg"
+
 class ConvolutionStrategy : public TilingStrategy
 {
   public:
@@ -86,10 +89,11 @@ class ConvolutionStrategy : public TilingStrategy
 
         bool separateOutputBuffer = (rootOp != anchorOp);
 
-        llvm::outs() << "Conv Dimensions: N=" << N << " F=" << F << " H=" << H << " W=" << W << "\n";
-        llvm::outs() << "Conv Parameters: C_in=" << C_in << " KH=" << KH << " KW=" << KW << " StrideH=" << strideH
-                     << " StrideW=" << strideW << "\n";
-        llvm::outs() << "Element Sizes (bytes): Input=" << bIn << " Filter=" << bWgt << " Output=" << bFinal << "\n";
+        LLVM_DEBUG(llvm::dbgs() << "Conv Dimensions: N=" << N << " F=" << F << " H=" << H << " W=" << W << "\n");
+        LLVM_DEBUG(llvm::dbgs() << "Conv Parameters: C_in=" << C_in << " KH=" << KH << " KW=" << KW
+                                << " StrideH=" << strideH << " StrideW=" << strideW << "\n");
+        LLVM_DEBUG(llvm::dbgs() << "Element Sizes (bytes): Input=" << bIn << " Filter=" << bWgt << " Output=" << bFinal
+                                << "\n");
 
         // Map Logical Dims to Loop Indices
         int idxH = getLoopIndexForDim(anchorLinalgOp, 2);
@@ -180,12 +184,14 @@ class ConvolutionStrategy : public TilingStrategy
             }
         }
 
-        llvm::outs() << "Best Tile Config: [";
-        for (size_t i = 0; i < bestCost.loopTileSizes.size(); ++i)
-        {
-            llvm::outs() << bestCost.loopTileSizes[i] << (i < bestCost.loopTileSizes.size() - 1 ? ", " : "");
-        }
-        llvm::outs() << "]\n";
+        LLVM_DEBUG({
+            llvm::dbgs() << "Best Tile Config: [";
+            for (size_t i = 0; i < bestCost.loopTileSizes.size(); ++i)
+            {
+                llvm::dbgs() << bestCost.loopTileSizes[i] << (i < bestCost.loopTileSizes.size() - 1 ? ", " : "");
+            }
+            llvm::dbgs() << "]\n";
+        });
 
         return bestCost;
     }

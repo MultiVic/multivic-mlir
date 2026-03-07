@@ -2,12 +2,14 @@
 
 #include "multivic/Transforms/tiling/ConvolutionStrategy.h"
 #include "multivic/Transforms/tiling/DepthwiseConvolutionStrategy.h"
+#include "multivic/Transforms/tiling/FullyConnectedStrategy.h"
 
 #include "mlir/Dialect/Linalg/Transforms/Transforms.h"
 #include "mlir/Dialect/SCF/Transforms/TileUsingInterface.h"
 #include "mlir/IR/PatternMatch.h"
 #include "mlir/Transforms/GreedyPatternRewriteDriver.h"
 
+#undef DEBUG_TYPE
 #define DEBUG_TYPE "tile-and-fuse-linalg"
 
 namespace mlir::multivic
@@ -224,6 +226,7 @@ struct TileAndFuseLinalgPass : public multivic::impl::TileAndFuseLinalgBase<Tile
         std::vector<std::unique_ptr<TilingStrategy>> strategies;
         strategies.push_back(std::make_unique<ConvolutionStrategy>());
         strategies.push_back(std::make_unique<DepthwiseConvolutionStrategy>());
+        strategies.push_back(std::make_unique<FullyConnectedStrategy>());
 
         // 1. Analysis
         SmallVector<TileAndFuseCandidate> candidates = findCandidates(funcOp, strategies);

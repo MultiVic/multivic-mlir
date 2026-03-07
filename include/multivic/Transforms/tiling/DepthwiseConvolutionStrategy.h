@@ -1,6 +1,9 @@
 #pragma once
 #include "multivic/Transforms/tiling/Tiling.h"
 
+#undef DEBUG_TYPE
+#define DEBUG_TYPE "tile-and-fuse-linalg"
+
 class DepthwiseConvolutionStrategy : public TilingStrategy
 {
   public:
@@ -72,9 +75,9 @@ class DepthwiseConvolutionStrategy : public TilingStrategy
 
         bool separateOutputBuffer = (rootOp != anchorOp);
 
-        llvm::outs() << "DW Conv Dimensions: N=" << N << " F=" << F << " H=" << H << " W=" << W << "\n";
-        llvm::outs() << "DW Conv Parameters: KH=" << KH << " KW=" << KW << " StrideH=" << strideH
-                     << " StrideW=" << strideW << "\n";
+        LLVM_DEBUG(llvm::dbgs() << "DW Conv Dimensions: N=" << N << " F=" << F << " H=" << H << " W=" << W << "\n");
+        LLVM_DEBUG(llvm::dbgs() << "DW Conv Parameters: KH=" << KH << " KW=" << KW << " StrideH=" << strideH
+                                << " StrideW=" << strideW << "\n");
 
         // Map Logical Dims to Loop Indices
         // For 5D shape [N, F, 1, H, W] -> F is 1, H is 3, W is 4
@@ -160,12 +163,14 @@ class DepthwiseConvolutionStrategy : public TilingStrategy
             }
         }
 
-        llvm::outs() << "Best DW Tile Config: [";
-        for (size_t i = 0; i < bestCost.loopTileSizes.size(); ++i)
-        {
-            llvm::outs() << bestCost.loopTileSizes[i] << (i < bestCost.loopTileSizes.size() - 1 ? ", " : "");
-        }
-        llvm::outs() << "]\n";
+        LLVM_DEBUG({
+            llvm::dbgs() << "Best DW Tile Config: [";
+            for (size_t i = 0; i < bestCost.loopTileSizes.size(); ++i)
+            {
+                llvm::dbgs() << bestCost.loopTileSizes[i] << (i < bestCost.loopTileSizes.size() - 1 ? ", " : "");
+            }
+            llvm::dbgs() << "]\n";
+        });
 
         return bestCost;
     }
