@@ -171,7 +171,7 @@ void generateObjectFile(llvm::Module &llvmModule, const std::string &outputFilen
     }
     llvm::outs() << "Compiling for target triple: " << cfg.tripleStr << "\n";
 
-    auto TM = makeTargetMachine(*target, cfg, llvm::CodeGenOptLevel::Default);
+    auto TM = makeTargetMachine(*target, cfg, llvm::CodeGenOptLevel::None);
     llvmModule.setDataLayout(TM->createDataLayout());
 
     emitObject(llvmModule, TM.get(), outputFilename);
