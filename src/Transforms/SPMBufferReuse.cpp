@@ -31,6 +31,12 @@ struct SPMBufferReusePass : public multivic::impl::SPMBufferReuseBase<SPMBufferR
         // Track buffers currently in the pool
         DenseSet<Value> buffersInPool;
 
+        // Track the latest dealloc operation seen for each managed buffer.
+        // When a buffer is reused across multiple alloc/dealloc cycles, the final
+        // dealloc should be placed at the latest original dealloc position (the last
+        // point where the buffer was known to be safe to free).
+        DenseMap<Value, Operation *> latestDeallocOp;
+
         // List of operations to erase (to avoid invalidating the iterator while walking)
         std::vector<Operation *> opsToErase;
 
@@ -176,36 +182,36 @@ struct SPMBufferReusePass : public multivic::impl::SPMBufferReuseBase<SPMBufferR
                         buffersInPool.insert(buffer);
                     }
 
+                    // Track the latest dealloc position for this buffer.
+                    // When a buffer is reused, multiple deallocs point to the same
+                    // root buffer. We keep the latest one as the final dealloc position.
+                    latestDeallocOp[buffer] = deallocOp;
+
                     // Erase the dealloc op
                     opsToErase.push_back(deallocOp);
                 }
                 continue;
             }
         }
+        // Re-insert deallocs at the latest original dealloc position for each managed buffer.
+        // This preserves the liveness information for downstream passes (e.g. static-spm-allocation)
+        // while still allowing buffer reuse to eliminate intermediate alloc/dealloc pairs.
+        // Must happen BEFORE erasing the old deallocs, since we use them as insertion points.
+        for (auto &[buffer, lastDealloc] : latestDeallocOp)
+        {
+            auto origDealloc = cast<multivic::DeallocSPMOp>(lastDealloc);
+            int64_t coreId = origDealloc.getWorkerCoreId();
+
+            // Insert right before the original last dealloc (same position)
+            OpBuilder builder(origDealloc.getContext());
+            builder.setInsertionPoint(origDealloc);
+            builder.create<multivic::DeallocSPMOp>(origDealloc.getLoc(), buffer, coreId);
+        }
+
         // Cleanup: Erase the optimized away operations
         for (Operation *eraseOp : opsToErase)
         {
             eraseOp->erase();
-        }
-
-        // TODO instead of deallocating at the end of the block, we should deallocate earlier when we know the buffer is
-        // no longer needed. Before we run out of SPM space.
-        // Final Deallocation Deallocate all remaining buffers in the free pool at the end of the
-        // block
-        Operation *terminator = block->getTerminator();
-        OpBuilder builder(terminator);
-
-        for (auto &coreEntry : freePool)
-        {
-            int64_t coreId = coreEntry.first;
-            for (auto &typeEntry : coreEntry.second)
-            {
-                llvm::SmallVector<Value> &buffers = typeEntry.second;
-                for (Value buffer : buffers)
-                {
-                    builder.create<multivic::DeallocSPMOp>(terminator->getLoc(), buffer, coreId);
-                }
-            }
         }
     }
 
