@@ -229,15 +229,15 @@ void MLIRPipelines::applyMLIRPipelineManagementCore(mlir::OwningOpRef<mlir::Modu
                 "convert-arith-to-llvm{index-bitwidth=32},"
                 "convert-math-to-llvm,"
                 "convert-cf-to-llvm{index-bitwidth=32},"
+                "insert-gem5-profiling-hooks,"
                 "convert-multivic-to-llvm{index-bitwidth=32},"
                 "finalize-memref-to-llvm{index-bitwidth=32},"
                 "convert-func-to-llvm{index-bitwidth=32},";
 
     pipeline += "lower-worker-calls-to-launch-commands{index-bitwidth=32" + addrString + "},";
 
-    pipeline += //"insert-gem5-profiling-hooks,"
-        "canonicalize,"
-        "reconcile-unrealized-casts";
+    pipeline += "canonicalize,"
+                "reconcile-unrealized-casts";
 
     // Parse pipeline
     if (mlir::failed(mlir::parsePassPipeline(pipeline, pm)))
