@@ -90,9 +90,10 @@ struct BubbleUpKernelCallsPass : public multivic::impl::BubbleUpKernelCallsBase<
             if (defOp->getBlock() != op->getBlock())
                 continue;
 
-            // If definition is a View/Cast/Constant, we can likely move it.
-            // We stick to ViewLikeOpInterface (SubView, Cast) to be safe.
-            if (isa<ViewLikeOpInterface, memref::ViewOp>(defOp))
+            // If definition is a View/Cast/Constant/Alloc, we can likely move it.
+            // Include memref::AllocOp: it has no data-flow inputs from the block
+            // so it is always safe to hoist alongside the cluster that uses it.
+            if (isa<ViewLikeOpInterface, memref::ViewOp, memref::AllocOp>(defOp))
             {
                 // Recurse first (depth-first) to ensure dependencies of this view are handled
                 collectMovableDependencies(defOp, movableOps, visited);
