@@ -39,7 +39,8 @@ void MLIRPipelines::applyMLIRPipelineWithSplit(mlir::OwningOpRef<mlir::ModuleOp>
     }
 
     std::string tileAndFusePass =
-        "tile-and-fuse-linalg{spm-size=" + std::to_string(hwConfig.workerDSpmSizes[0] - hwConfig.workerStackSizes[0]) +
+        "tile-and-fuse-linalg{spm-size=" +
+        std::to_string(hwConfig.workerDSpmSizes[0] - hwConfig.workerStackSizes[0] - hwConfig.workerDSpmHeapOffsets[0]) +
         " num-cores=" + std::to_string(hwConfig.workerCoreCount) + "}";
 
     // Build static-spm-allocation pass options from hardware config
