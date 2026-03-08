@@ -3,6 +3,7 @@
 #include "multivic/Transforms/tiling/ConvolutionStrategy.h"
 #include "multivic/Transforms/tiling/DepthwiseConvolutionStrategy.h"
 #include "multivic/Transforms/tiling/FullyConnectedStrategy.h"
+#include "multivic/Transforms/tiling/PoolingStrategy.h"
 
 #include "mlir/Dialect/Linalg/Transforms/Transforms.h"
 #include "mlir/Dialect/SCF/Transforms/TileUsingInterface.h"
@@ -227,6 +228,7 @@ struct TileAndFuseLinalgPass : public multivic::impl::TileAndFuseLinalgBase<Tile
         strategies.push_back(std::make_unique<ConvolutionStrategy>());
         strategies.push_back(std::make_unique<DepthwiseConvolutionStrategy>());
         strategies.push_back(std::make_unique<FullyConnectedStrategy>());
+        strategies.push_back(std::make_unique<PoolingStrategy>());
 
         // 1. Analysis
         SmallVector<TileAndFuseCandidate> candidates = findCandidates(funcOp, strategies);
