@@ -76,6 +76,50 @@ struct BubbleUpKernelCallsPass : public multivic::impl::BubbleUpKernelCallsBase<
                 }
             }
         }
+
+        // 3. Handle two-step copy-in patterns:
+        // When a copy-in to SPM has a local memref.alloc as its source (a staging buffer
+        // used to linearize strided data), include the copy that populates the staging
+        // buffer. Without this, the staging copy acts as a data hazard barrier and
+        // prevents the cluster from being bubbled past it.
+        SmallVector<Operation *> stagingOps;
+        for (Operation *clusterOp : cluster)
+        {
+            auto copyOp = dyn_cast<memref::CopyOp>(clusterOp);
+            if (!copyOp)
+                continue;
+
+            // Only process copy-ins (target is SPM, memory space 1)
+            auto targetType = dyn_cast<MemRefType>(copyOp.getTarget().getType());
+            if (!targetType || targetType.getMemorySpaceAsInt() != 1)
+                continue;
+
+            // Check if source is a local memref.alloc (staging buffer)
+            Value src = copyOp.getSource();
+            auto srcAlloc = src.getDefiningOp<memref::AllocOp>();
+            if (!srcAlloc || srcAlloc->getBlock() != launchOp->getBlock())
+                continue;
+
+            // Find copies that populate the staging buffer before the launch
+            for (Operation *user : srcAlloc->getUsers())
+            {
+                if (user == clusterOp)
+                    continue;
+
+                if (auto stagingCopy = dyn_cast<memref::CopyOp>(user))
+                {
+                    if (stagingCopy.getTarget() == srcAlloc.getResult() && stagingCopy->isBeforeInBlock(launchOp))
+                    {
+                        if (!llvm::is_contained(cluster, stagingCopy) && !llvm::is_contained(stagingOps, stagingCopy))
+                        {
+                            stagingOps.push_back(stagingCopy);
+                        }
+                    }
+                }
+            }
+        }
+        cluster.append(stagingOps.begin(), stagingOps.end());
+
         return true;
     }
 
