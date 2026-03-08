@@ -51,11 +51,12 @@ struct InsertGem5ProfilingHooksPass : public multivic::impl::InsertGem5Profiling
         if (copyOps.empty())
             return; // No dma transfers found, do nothing
 
-        // Declare writeStamp function with signature: void(uint16, uint16)
+        // Declare writeStamp function with signature: void(uint16, uint32)
         auto voidType = LLVM::LLVMVoidType::get(context);
         auto i16Type = IntegerType::get(context, 16);
+        auto i32Type = IntegerType::get(context, 32);
 
-        auto writeStampFunctionType = LLVM::LLVMFunctionType::get(voidType, {i16Type, i16Type});
+        auto writeStampFunctionType = LLVM::LLVMFunctionType::get(voidType, {i16Type, i32Type});
 
         declareFunctionIfNotExists(module, "writeStamp", writeStampFunctionType);
 
@@ -64,14 +65,14 @@ struct InsertGem5ProfilingHooksPass : public multivic::impl::InsertGem5Profiling
         {
             auto shape = op.getSource().getType().getShape();
             auto elementBitWidth = op.getSource().getType().getElementType().getIntOrFloatBitWidth();
-            uint16_t transferSize =
+            uint32_t transferSizeBytes =
                 std::accumulate(shape.begin(), shape.end(), 1UL, std::multiplies<size_t>()) * elementBitWidth / 8;
 
             // Create constant arguments 2 = dma_start, 3 = dma_end, transfer_size for the second argument
             builder.setInsertionPoint(op);
             auto dmaStartIdConst = builder.create<LLVM::ConstantOp>(op.getLoc(), i16Type, builder.getI16IntegerAttr(2));
             auto transferSizeConst =
-                builder.create<LLVM::ConstantOp>(op.getLoc(), i16Type, builder.getI16IntegerAttr(transferSize));
+                builder.create<LLVM::ConstantOp>(op.getLoc(), i32Type, builder.getI32IntegerAttr(transferSizeBytes));
 
             // Insert the write command before the dma transfer
             builder.create<LLVM::CallOp>(op.getLoc(), TypeRange{}, "writeStamp",
