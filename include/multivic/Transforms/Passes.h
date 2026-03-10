@@ -29,6 +29,8 @@ std::unique_ptr<Pass> createDecomposeStridedCopiesPass();
 
 std::unique_ptr<Pass> createInsertGem5ProfilingHooksPass();
 
+std::unique_ptr<Pass> createSkipBufferInitializationsPass();
+
 void registerMultivicTransformsPasses();
 
 } // namespace mlir::multivic

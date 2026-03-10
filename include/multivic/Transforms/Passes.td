@@ -196,4 +196,16 @@ def StaticSPMAllocation : Pass<"static-spm-allocation", "::mlir::ModuleOp"> {
   ];
 }
 
+def SkipBufferInitializations : Pass<"skip-buffer-initializations", "::mlir::func::FuncOp"> {
+  let summary = "Remove buffer initialization operations for debugging.";
+  let description = [{
+    Removes linalg.fill and linalg.map operations that initialize buffers.
+    This is a debugging pass to test if initialization loops are causing performance issues.
+    WARNING: This will leave buffers uninitialized and produce incorrect results!
+  }];
+
+  let constructor = "::mlir::multivic::createSkipBufferInitializationsPass()";
+  let dependentDialects = ["::mlir::linalg::LinalgDialect"];
+}
+
 #endif // MULTIVIC_TRANSFORMS_PASSES_TD
