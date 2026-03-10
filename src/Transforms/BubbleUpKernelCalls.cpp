@@ -148,27 +148,87 @@ struct BubbleUpKernelCallsPass : public multivic::impl::BubbleUpKernelCallsBase<
         }
     }
 
-    // Helper: Trace Root buffer
+    // Helper: Trace Root buffer (returns the original value to preserve subview information)
+    // We want to track the actual subview, not just the base allocation
     Value getRootBuffer(Value val)
     {
-        while (val)
+        // For subviews, return the subview itself (preserves offset information)
+        // For allocs or block arguments, return them directly
+        if (auto defOp = val.getDefiningOp())
         {
-            if (auto defOp = val.getDefiningOp())
-            {
-                if (isa<memref::AllocOp>(defOp))
-                    return val;
-                if (auto view = dyn_cast<ViewLikeOpInterface>(defOp))
-                {
-                    val = view.getViewSource();
-                    continue;
-                }
-                // Add other ops that preserve identity if needed
-            }
-            if (isa<BlockArgument>(val))
+            if (isa<memref::SubViewOp>(defOp))
+                return val; // Keep subview as-is
+            if (isa<memref::AllocOp>(defOp))
                 return val;
-            break;
         }
+        if (isa<BlockArgument>(val))
+            return val;
+        
         return val;
+    }
+    
+    // Helper: Check if two memref values may alias
+    bool mayAlias(Value lhs, Value rhs)
+    {
+        if (lhs == rhs)
+            return true;
+        
+        // Check if both are subviews of the same buffer
+        auto lhsSubview = lhs.getDefiningOp<memref::SubViewOp>();
+        auto rhsSubview = rhs.getDefiningOp<memref::SubViewOp>();
+        
+        if (lhsSubview && rhsSubview)
+        {
+            // Different base buffers -> no alias
+            if (lhsSubview.getSource() != rhsSubview.getSource())
+                return false;
+            
+            // Same base buffer - check if regions overlap
+            // For now, conservatively assume they may alias if they have the same source
+            // A more sophisticated analysis could check if offsets/sizes don't overlap
+            auto lhsOffsets = lhsSubview.getStaticOffsets();
+            auto rhsOffsets = rhsSubview.getStaticOffsets();
+            auto lhsSizes = lhsSubview.getStaticSizes();
+            auto rhsSizes = rhsSubview.getStaticSizes();
+            
+            // If all offsets and sizes are static, we can check for overlap
+            bool allStatic = true;
+            for (size_t i = 0; i < lhsOffsets.size(); ++i)
+            {
+                if (mlir::ShapedType::isDynamic(lhsOffsets[i]) || 
+                    mlir::ShapedType::isDynamic(rhsOffsets[i]) ||
+                    mlir::ShapedType::isDynamic(lhsSizes[i]) ||
+                    mlir::ShapedType::isDynamic(rhsSizes[i]))
+                {
+                    allStatic = false;
+                    break;
+                }
+            }
+            
+            if (allStatic)
+            {
+                // Check for overlap in each dimension
+                for (size_t i = 0; i < lhsOffsets.size(); ++i)
+                {
+                    int64_t lhsStart = lhsOffsets[i];
+                    int64_t lhsEnd = lhsStart + lhsSizes[i];
+                    int64_t rhsStart = rhsOffsets[i];
+                    int64_t rhsEnd = rhsStart + rhsSizes[i];
+                    
+                    // No overlap in this dimension means no overall overlap
+                    if (lhsEnd <= rhsStart || rhsEnd <= lhsStart)
+                        return false;
+                }
+                // All dimensions overlap
+                return true;
+            }
+            
+            // Dynamic offsets/sizes - conservatively assume they may alias
+            return true;
+        }
+        
+        // One or both are not subviews - use pointer equality
+        return false;
     }
 
     void getHostWrittenBuffers(Operation *op, SmallVectorImpl<Value> &writtenRoots)
@@ -376,16 +436,19 @@ struct BubbleUpKernelCallsPass : public multivic::impl::BubbleUpKernelCallsBase<
                         {
                             if (isa<MemRefType>(operand.getType()))
                             {
-                                Value root = getRootBuffer(operand);
-                                if (bufferLastWrite.count(root))
+                                Value readBuffer = operand;
+                                // Check if this buffer was written by any tracked write
+                                for (auto &[writtenBuffer, barrier] : bufferLastWrite)
                                 {
-                                    Operation *barrier = bufferLastWrite[root];
-                                    // If the writer is NOT in our own group (internal logic), it's a barrier
-                                    if (!llvm::is_contained(fullGroup, barrier))
+                                    if (mayAlias(readBuffer, writtenBuffer))
                                     {
-                                        if (!insertionPoint || insertionPoint->isBeforeInBlock(barrier))
+                                        // If the writer is NOT in our own group (internal logic), it's a barrier
+                                        if (!llvm::is_contained(fullGroup, barrier))
                                         {
-                                            insertionPoint = barrier;
+                                            if (!insertionPoint || insertionPoint->isBeforeInBlock(barrier))
+                                            {
+                                                insertionPoint = barrier;
+                                            }
                                         }
                                     }
                                 }
