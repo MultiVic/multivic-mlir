@@ -2,7 +2,7 @@ worker_cores:
   defaults:
     stack-size: 16384 # 16 KiB
     vreg-length: 512
-    heap-offset: 0x6000 # 24 KiB for other data sections in SPM (e.g., global variables, constants)
+    heap-offset: 0x8000 # 32 KiB for other data sections in SPM (e.g., global variables, constants)
   cores:
     - id: 0
       i-spm:
@@ -22,6 +22,24 @@ worker_cores:
         local-address: 0x80100000
         global-address: 0x20300000
         size: 262144 # 256 KiB
+    # - id: 2
+    #   i-spm:
+    #     local-address: 0x80000000
+    #     global-address: 0x20400000
+    #     size: 65536   # 64 KiB
+    #   d-spm:
+    #     local-address: 0x80100000
+    #     global-address: 0x20500000
+    #     size: 262144 # 256 KiB
+    # - id: 3
+    #   i-spm:
+    #     local-address: 0x80000000
+    #     global-address: 0x20600000
+    #     size: 65536   # 64 KiB
+    #   d-spm:
+    #     local-address: 0x80100000
+    #     global-address: 0x20700000
+    #     size: 262144 # 256 KiB
   
 management_core:
   main-memory:
