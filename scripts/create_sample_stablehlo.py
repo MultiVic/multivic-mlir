@@ -39,6 +39,14 @@ class ConvModel(nn.Module):
     def forward(self, x):
         return self.conv(x)
 
+class DWConvModel(nn.Module):
+    def __init__(self, inp, stride=1):
+        super(DWConvModel, self).__init__()
+        self.conv = nn.Conv2d(inp, inp, 3, stride, 1, groups=inp, bias=False)
+
+    def forward(self, x):
+        return self.conv(x)
+
 class LeNet(nn.Module):
     def __init__(self):
         super(LeNet, self).__init__()
@@ -138,7 +146,7 @@ def main(args):
         sample_input = (x,)
     elif args.model == "lenet5":
         model = LeNet()
-        x = torch.randn(1, 1, 28, 28)
+        x = torch.arange(1 * 28 * 28, dtype=torch.float32).reshape(1, 1, 28, 28)
         sample_input = (x,)
     elif args.model == "mobilenet_v3_small":
         from torchvision.models import mobilenet_v3_small
@@ -165,7 +173,13 @@ def main(args):
                 nn.init.constant_(m.bias, 0)
         x = torch.arange(3*224*224, dtype=torch.float32).reshape(1, 3, 224, 224)
         sample_input = (x,)
-        
+    elif args.model == "dw_conv":
+        model = DWConvModel(16)
+        x = torch.arange(16*32*32, dtype=torch.float32).reshape(1, 16, 32, 32)
+        sample_input = (x,)
+    elif args.model == "conv_set":
+        export_set_of_convs(args.output_prefix)
+        return
     else:
         raise ValueError("Unsupported model type")
     
@@ -176,6 +190,30 @@ def main(args):
         [list(model(*sample_input).shape)],
         args.output_prefix
     )
+
+def export_set_of_convs(filename_prefix):
+    conv_configs = [ # (HW input, C_in, C_out, kernel_size, padding, stride)
+        (224, 3, 32, 3, 1, 1),
+        (224, 3, 32, 3, 1, 2),
+        (224, 3, 96, 3, 0, 2),
+        (28, 256, 256, 1, 0, 1),
+        (26, 64, 192, 5, 1, 1),
+        (224, 3, 64, 7, 3, 2),
+        (14, 512, 512, 3, 1, 1),
+        (56, 256, 256, 3, 1, 1),
+    ]
+
+    for idx, (hw, c_in, c_out, kernel_size, padding, stride) in enumerate(conv_configs):
+        model = ConvModel(c_in, c_out, kernel_size=kernel_size, stride=stride, padding=padding)
+        x = torch.randn(1, c_in, hw, hw)
+        sample_input = (x,)
+        model.eval()
+        export_via_jax(model, sample_input, f"{filename_prefix}_conv_{idx}")
+        export_manifest(
+            [list(inp.shape) for inp in sample_input],
+            [list(model(*sample_input).shape)],
+            f"{filename_prefix}_conv_{idx}"
+        )
 
 
 def to_c_type(numpy_dtype):
@@ -288,7 +326,7 @@ def export_via_jax(model, sample_input, filename_prefix, print_sample=False):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Create sample StableHLO files from PyTorch models.")
-    parser.add_argument("--model", type=str, choices=["add", "conv", "large_conv", "resnet18", "lenet5", "mobilenet_v3_small", "mobilenet_v1"], required=True, help="The model to export.")
+    parser.add_argument("--model", type=str, choices=["add", "conv", "large_conv", "resnet18", "lenet5", "mobilenet_v3_small", "mobilenet_v1", "dw_conv", "conv_set"], required=True, help="The model to export.")
     parser.add_argument("--output_prefix", type=str, required=True, help="Prefix for the output StableHLO file.")
     parser.add_argument("--print-sample", action="store_true", help="Print sample input and output tensors.")
 
