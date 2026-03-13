@@ -116,7 +116,7 @@ static std::unique_ptr<llvm::TargetMachine> makeTargetMachine(
         llvm::Triple(cfg.tripleStr), cfg.cpu, cfg.features, topts, cfg.reloc, std::nullopt, cgOpt));
 }
 
-static void runO3Optimizations(llvm::Module &module, llvm::TargetMachine *TM)
+static void runOptimizations(llvm::Module &module, llvm::TargetMachine *TM, llvm::OptimizationLevel optLevel)
 {
     llvm::LoopAnalysisManager LAM;
     llvm::FunctionAnalysisManager FAM;
@@ -130,8 +130,13 @@ static void runO3Optimizations(llvm::Module &module, llvm::TargetMachine *TM)
     PB.registerLoopAnalyses(LAM);
     PB.crossRegisterProxies(LAM, FAM, CGAM, MAM);
 
-    llvm::ModulePassManager MPM = PB.buildPerModuleDefaultPipeline(llvm::OptimizationLevel::O3);
+    llvm::ModulePassManager MPM = PB.buildPerModuleDefaultPipeline(optLevel);
     MPM.run(module, MAM);
+}
+
+static void runO3Optimizations(llvm::Module &module, llvm::TargetMachine *TM)
+{
+    runOptimizations(module, TM, llvm::OptimizationLevel::O3);
 }
 
 static void emitObject(llvm::Module &module, llvm::TargetMachine *TM, llvm::StringRef outputFilename)
@@ -154,7 +159,8 @@ static void emitObject(llvm::Module &module, llvm::TargetMachine *TM, llvm::Stri
     dest.flush();
 }
 
-void generateObjectFile(llvm::Module &llvmModule, const std::string &outputFilename, const TargetArchEnum targetArch)
+void generateObjectFile(llvm::Module &llvmModule, const std::string &outputFilename, const TargetArchEnum targetArch,
+                        llvm::OptimizationLevel optLevel, const std::string &debugIRPath)
 {
     initLLVMForTarget(targetArch);
     auto cfg = makeTargetConfig(targetArch, false);
@@ -171,8 +177,27 @@ void generateObjectFile(llvm::Module &llvmModule, const std::string &outputFilen
     }
     llvm::outs() << "Compiling for target triple: " << cfg.tripleStr << "\n";
 
-    auto TM = makeTargetMachine(*target, cfg, llvm::CodeGenOptLevel::None);
+    auto TM = makeTargetMachine(*target, cfg, llvm::CodeGenOptLevel::Default);
     llvmModule.setDataLayout(TM->createDataLayout());
+
+    // Run LLVM IR optimizations if requested
+    if (optLevel != llvm::OptimizationLevel::O0)
+    {
+        // Lifetime markers disabled - cause corruption in launch_kernel printf output
+        // The allocations are still needed after memrefCopy by launch_kernel
+        // llvm::outs() << "Adding lifetime markers to help stack slot merging...\n";
+        // addMemrefCopyLifetimeMarkers(llvmModule);
+
+        // Write IR if debug path specified
+        if (!debugIRPath.empty())
+        {
+            writeLLVMIRToFile(llvmModule, debugIRPath);
+            llvm::outs() << "Wrote IR to: " << debugIRPath << "\n";
+        }
+
+        llvm::outs() << "Running LLVM optimizations...\n";
+        runOptimizations(llvmModule, TM.get(), optLevel);
+    }
 
     emitObject(llvmModule, TM.get(), outputFilename);
     llvm::outs() << "Successfully emitted object file: " << outputFilename << "\n";
