@@ -1,5 +1,4 @@
 #include "mvm_management_runtime.h"
-#include "uart.h"
 #include <stddef.h>
 
 void allocate_buffer(void **buffer, size_t *shape, size_t num_dims, size_t element_size)
