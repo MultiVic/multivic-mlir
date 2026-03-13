@@ -63,7 +63,7 @@ void MLIRPipelines::applyMLIRPipelineWithSplit(mlir::OwningOpRef<mlir::ModuleOp>
 
     std::string pipelineStr =
         "func.func(stablehlo-target-independent-optimization),"
-        "inline, "
+        "inline,"
         "func.func(canonicalize,cse),"
         "func.func(stablehlo-legalize-to-linalg),"
         "cse,"
@@ -224,7 +224,8 @@ void MLIRPipelines::applyMLIRPipelineManagementCore(mlir::OwningOpRef<mlir::Modu
     // Define pipeline passes with strings (mlir-opt Syntax)
     std::string pipeline = enableWCETInfo ? "export-schedule{output-file=" + scheduleJsonPath + "}," : "";
 
-    pipeline += "func.func(convert-linalg-to-affine-loops),"
+    pipeline += "func.func(skip-buffer-initializations),"
+                "func.func(convert-linalg-to-affine-loops),"
                 "lower-affine,"
                 "convert-scf-to-cf,"
                 "convert-arith-to-llvm{index-bitwidth=32},"
@@ -232,6 +233,8 @@ void MLIRPipelines::applyMLIRPipelineManagementCore(mlir::OwningOpRef<mlir::Modu
                 "convert-cf-to-llvm{index-bitwidth=32},"
                 "insert-gem5-profiling-hooks,"
                 "convert-multivic-to-llvm{index-bitwidth=32},"
+                "canonicalize,"
+                "cse,"
                 "finalize-memref-to-llvm{index-bitwidth=32},"
                 "convert-func-to-llvm{index-bitwidth=32},";
 
@@ -295,21 +298,29 @@ void MLIRPipelines::applyMLIRPipelineSingleCore(mlir::OwningOpRef<mlir::ModuleOp
     }
 
     // Define pipeline passes with strings (mlir-opt Syntax)
-    std::string pipeline = "cse,"
+    std::string pipeline = "func.func(stablehlo-target-independent-optimization),"
+                           "inline,"
+                           "cse,canonicalize,"
                            "func.func(stablehlo-legalize-to-linalg),"
-                           "func.func(linalg-fuse-elementwise-ops),"
+                           "cse,canonicalize,"
                            "one-shot-bufferize{bufferize-function-boundaries},"
                            "buffer-results-to-out-params{hoist-static-allocs=true},"
+                           "cse,canonicalize,"
+                           "func.func(skip-buffer-initializations),"
                            "func.func(convert-linalg-to-affine-loops),"
                            "expand-strided-metadata,"
+                           "cse,canonicalize,"
                            "lower-affine,"
+                           "cse,canonicalize,"
                            "convert-scf-to-cf,"
+                           "cse,canonicalize,"
                            "convert-arith-to-llvm{index-bitwidth=32},"
-                           "convert-math-to-llvm{index-bitwidth=32},"
-                           "convert-cf-to-llvm,"
+                           "convert-math-to-llvm,"
+                           "convert-cf-to-llvm{index-bitwidth=32},"
                            "finalize-memref-to-llvm{index-bitwidth=32},"
+                           "cse,canonicalize,"
                            "convert-func-to-llvm{index-bitwidth=32},"
-                           "canonicalize,"
+                           "cse,canonicalize,"
                            "reconcile-unrealized-casts";
 
     // Parse pipeline
