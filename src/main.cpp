@@ -170,12 +170,11 @@ int main(int argc, char **argv)
             multivic::writeLLVMIRToFile(*workerCoresLLVMModulePtr,
                                         intermediateIRDir.getValue() + "/worker_module-optimized.ll");
         }
-        // Use O2 optimization for management core to reduce stack usage via aggressive slot merging and dead allocation
-        // elimination
-        std::string lifetimeMarkerIRPath =
+        // Use O2 optimization for management core
+        std::string optimizedManagementModulePath =
             intermediateIRDir.getValue() != "" ? intermediateIRDir.getValue() + "/management_module-optimized.ll" : "";
         multivic::generateObjectFile(*managementCoreLLVMModulePtr, outputDir.getValue() + "/management_core_module.o",
-                                     targetArch.getValue(), llvm::OptimizationLevel::O2, lifetimeMarkerIRPath);
+                                     targetArch.getValue(), llvm::OptimizationLevel::O2, optimizedManagementModulePath);
     }
     else
     {
