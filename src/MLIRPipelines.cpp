@@ -224,19 +224,19 @@ void MLIRPipelines::applyMLIRPipelineManagementCore(mlir::OwningOpRef<mlir::Modu
     // Define pipeline passes with strings (mlir-opt Syntax)
     std::string pipeline = enableWCETInfo ? "export-schedule{output-file=" + scheduleJsonPath + "}," : "";
 
-    pipeline += "func.func(skip-buffer-initializations),"
-                "func.func(convert-linalg-to-affine-loops),"
-                "lower-affine,"
-                "convert-scf-to-cf,"
-                "convert-arith-to-llvm{index-bitwidth=32},"
-                "convert-math-to-llvm,"
-                "convert-cf-to-llvm{index-bitwidth=32},"
-                "insert-gem5-profiling-hooks,"
-                "convert-multivic-to-llvm{index-bitwidth=32},"
-                "canonicalize,"
-                "cse,"
-                "finalize-memref-to-llvm{index-bitwidth=32},"
-                "convert-func-to-llvm{index-bitwidth=32},";
+    pipeline += //"func.func(skip-buffer-initializations),"
+        "func.func(convert-linalg-to-affine-loops),"
+        "lower-affine,"
+        "convert-scf-to-cf,"
+        "convert-arith-to-llvm{index-bitwidth=32},"
+        "convert-math-to-llvm,"
+        "convert-cf-to-llvm{index-bitwidth=32},"
+        "insert-gem5-profiling-hooks,"
+        "convert-multivic-to-llvm{index-bitwidth=32},"
+        "canonicalize,"
+        "cse,"
+        "finalize-memref-to-llvm{index-bitwidth=32},"
+        "convert-func-to-llvm{index-bitwidth=32},";
 
     pipeline += "lower-worker-calls-to-launch-commands{index-bitwidth=32" + addrString + "},";
 
@@ -306,7 +306,7 @@ void MLIRPipelines::applyMLIRPipelineSingleCore(mlir::OwningOpRef<mlir::ModuleOp
                            "one-shot-bufferize{bufferize-function-boundaries},"
                            "buffer-results-to-out-params{hoist-static-allocs=true},"
                            "cse,canonicalize,"
-                           "func.func(skip-buffer-initializations),"
+                           //"func.func(skip-buffer-initializations),"
                            "func.func(convert-linalg-to-affine-loops),"
                            "expand-strided-metadata,"
                            "cse,canonicalize,"
