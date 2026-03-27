@@ -134,11 +134,6 @@ static void runOptimizations(llvm::Module &module, llvm::TargetMachine *TM, llvm
     MPM.run(module, MAM);
 }
 
-static void runO3Optimizations(llvm::Module &module, llvm::TargetMachine *TM)
-{
-    runOptimizations(module, TM, llvm::OptimizationLevel::O3);
-}
-
 static void emitObject(llvm::Module &module, llvm::TargetMachine *TM, llvm::StringRef outputFilename)
 {
     std::error_code ec;
@@ -224,7 +219,7 @@ void generateObjectFileVectorized(llvm::Module &llvmModule, const std::string &o
     auto TM = makeTargetMachine(*target, cfg, llvm::CodeGenOptLevel::Default);
     llvmModule.setDataLayout(TM->createDataLayout());
 
-    runO3Optimizations(llvmModule, TM.get());
+    runOptimizations(llvmModule, TM.get(), llvm::OptimizationLevel::O3);
 
     emitObject(llvmModule, TM.get(), outputFilename);
     llvm::outs() << "Successfully emitted vectorized object file: " << outputFilename << "\n";
