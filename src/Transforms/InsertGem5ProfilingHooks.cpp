@@ -1,6 +1,7 @@
 #include "multivic/Transforms/Passes.h"
 
 #include "mlir/Dialect/LLVMIR/LLVMDialect.h"
+#include "mlir/Dialect/MemRef/IR/MemRef.h"
 
 using namespace mlir;
 
@@ -33,39 +34,55 @@ struct InsertGem5ProfilingHooksPass : public multivic::impl::InsertGem5Profiling
         MLIRContext *context = &getContext();
         OpBuilder builder(module.getContext());
 
-        // Search all calls to launch_kernel
-        SmallVector<LLVM::CallOp> launchKernelCalls;
-        module.walk([&](LLVM::CallOp callOp) {
-            LLVM::LLVMFuncOp calledFunc = module.lookupSymbol<LLVM::LLVMFuncOp>(callOp.getCallee().value());
-            if (calledFunc && calledFunc.getName() == "launch_kernel")
+        // Search all relevant calls
+        SmallVector<memref::CopyOp> copyOps;
+        module.walk([&](memref::CopyOp copyOp) {
+            auto srcType = dyn_cast<MemRefType>(copyOp.getSource().getType());
+            auto dstType = dyn_cast<MemRefType>(copyOp.getTarget().getType());
+
+            // We are looking for CopyOps that copy from/to SPM buffers. We look for copies where either the source or
+            // the destination have memory space 1 (SPM memories)
+            if ((srcType && srcType.getMemorySpaceAsInt() == 1) || (dstType && dstType.getMemorySpaceAsInt() == 1))
             {
-                launchKernelCalls.push_back(callOp);
+                copyOps.push_back(copyOp);
             }
         });
 
-        if (launchKernelCalls.empty())
-            return; // No launch_kernel calls found, nothing to do
+        if (copyOps.empty())
+            return; // No dma transfers found, do nothing
 
-        // Declare gem5_dump_stats with signature: void(i64, i64)
-        auto i64Type = IntegerType::get(context, 64);
+        // Declare writeStamp function with signature: void(uint16, uint32)
         auto voidType = LLVM::LLVMVoidType::get(context);
+        auto i16Type = IntegerType::get(context, 16);
+        auto i32Type = IntegerType::get(context, 32);
 
-        auto dumpFunctionType = LLVM::LLVMFunctionType::get(voidType, {i64Type, i64Type});
+        auto writeStampFunctionType = LLVM::LLVMFunctionType::get(voidType, {i16Type, i32Type});
 
-        declareFunctionIfNotExists(module, "m5_dump_stats", dumpFunctionType);
+        declareFunctionIfNotExists(module, "writeStamp", writeStampFunctionType);
 
-        // Insert gem5 dump stats before and after each launch_kernel call
-        for (LLVM::CallOp launchCall : launchKernelCalls)
+        // Insert profiling calls before and after each dma transfer which involves the SPM.
+        for (auto op : copyOps)
         {
-            // Create constant arguments (0, 0)
-            builder.setInsertionPoint(launchCall);
-            auto zero = builder.create<LLVM::ConstantOp>(launchCall.getLoc(), i64Type, builder.getI64IntegerAttr(0));
-            builder.create<LLVM::CallOp>(launchCall.getLoc(), TypeRange{}, "m5_dump_stats", ValueRange{zero, zero});
+            auto shape = op.getSource().getType().getShape();
+            auto elementBitWidth = op.getSource().getType().getElementType().getIntOrFloatBitWidth();
+            uint32_t transferSizeBytes =
+                std::accumulate(shape.begin(), shape.end(), 1UL, std::multiplies<size_t>()) * elementBitWidth / 8;
 
-            // Insert after the launch_kernel call
-            builder.setInsertionPointAfter(launchCall);
-            auto zero2 = builder.create<LLVM::ConstantOp>(launchCall.getLoc(), i64Type, builder.getI64IntegerAttr(0));
-            builder.create<LLVM::CallOp>(launchCall.getLoc(), TypeRange{}, "m5_dump_stats", ValueRange{zero2, zero2});
+            // Create constant arguments 2 = dma_start, 3 = dma_end, transfer_size for the second argument
+            builder.setInsertionPoint(op);
+            auto dmaStartIdConst = builder.create<LLVM::ConstantOp>(op.getLoc(), i16Type, builder.getI16IntegerAttr(2));
+            auto transferSizeConst =
+                builder.create<LLVM::ConstantOp>(op.getLoc(), i32Type, builder.getI32IntegerAttr(transferSizeBytes));
+
+            // Insert the write command before the dma transfer
+            builder.create<LLVM::CallOp>(op.getLoc(), TypeRange{}, "writeStamp",
+                                         ValueRange{dmaStartIdConst, transferSizeConst});
+
+            // Insert the write command after the dma transfer
+            builder.setInsertionPointAfter(op);
+            auto dmaEndIdConst = builder.create<LLVM::ConstantOp>(op.getLoc(), i16Type, builder.getI16IntegerAttr(3));
+            builder.create<LLVM::CallOp>(op.getLoc(), TypeRange{}, "writeStamp",
+                                         ValueRange{dmaEndIdConst, transferSizeConst});
         }
     }
 };

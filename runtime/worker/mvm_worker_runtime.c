@@ -1,4 +1,7 @@
 #include "command_interface.h"
+#include "profiling.h"
+
+#define PROFILING_ENABLED
 
 // --- Interface to Generated Code ---
 // The compiler/user must define these in the application code
@@ -40,6 +43,10 @@ void worker_main()
             // Error handling: Invalid ID
             // In debug mode, we could write an error code back
         }
+
+#ifdef PROFILING_ENABLED
+        writeStamp(0x01, 0xFF); // Profiling: Finished kernel, second argument is unused here
+#endif
 
         // 6. Signal Completion
         // Setting IDLE immediately allows the next command to be queued.

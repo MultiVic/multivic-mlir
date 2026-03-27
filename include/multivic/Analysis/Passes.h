@@ -9,7 +9,7 @@ namespace mlir::multivic
 #include "multivic/Analysis/Passes.h.inc"
 
 std::unique_ptr<Pass> createInferKernelAccessAttributesPass();
-std::unique_ptr<Pass> createClusterWorkerOpsPass();
+std::unique_ptr<Pass> createExportSchedulePass();
 
 void registerMultivicAnalysisPasses();
 

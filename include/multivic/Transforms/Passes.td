@@ -3,17 +3,6 @@
 
 include "mlir/Pass/PassBase.td"
 
-def MarkWorkerCoreComputations : Pass<"mark-worker-core-computations", "::mlir::func::FuncOp"> {
-  let summary = "Mark Linalg ops that should run on the worker core.";
-  let description = [{
-    Marks Linalg operations that are to be executed on the Worker Core.
-  }];
-
-  let constructor = "::mlir::multivic::createMarkWorkerCoreComputationsPass()";
-
-  let dependentDialects = ["::mlir::linalg::LinalgDialect"];
-}
-
 def OutlineWorkerCoreComputations : Pass<"outline-worker-core-computations", "::mlir::ModuleOp"> {
   let summary = "Outline worker core computations into separate functions.";
   let description = [{
@@ -92,17 +81,6 @@ def LowerWorkerCallsToLaunchCommands : Pass<"lower-worker-calls-to-launch-comman
     ];
 }
 
-def RemoveRedundantCopies : Pass<"remove-redundant-copies", "::mlir::ModuleOp"> {
-  let summary = "Remove redundant memref.copy operations.";
-  let description = [{
-    Removes redundant memref.copy operations that copy data from a buffer to a temporary buffer and then to another buffer without any intermediate use.
-    A -> Temp -> B  becomes A -> B. memref.cast operations between copies are also handled.
-  }];
-
-  let constructor = "::mlir::multivic::createRemoveRedundantCopiesPass()";
-  let dependentDialects = ["::mlir::memref::MemRefDialect"];
-}
-
 def InsertGem5ProfilingHooks : Pass<"insert-gem5-profiling-hooks", "::mlir::ModuleOp"> {
   let summary = "Insert gem5 profiling hooks to dump gem5 statistics.";
   let description = [{
@@ -111,16 +89,6 @@ def InsertGem5ProfilingHooks : Pass<"insert-gem5-profiling-hooks", "::mlir::Modu
 
   let constructor = "::mlir::multivic::createInsertGem5ProfilingHooksPass()";
   let dependentDialects = ["::mlir::LLVM::LLVMDialect"];
-}
-
-def HoistTensorAllocations : Pass<"hoist-tensor-allocations", "::mlir::func::FuncOp"> {
-  let summary = "Hoist tensor.empty to the start of the block (static shape) or definition of parameters (dynamic shapes).";
-  let description = [{
-    Hoists tensor allocations tensor.empty to the start of the block for static shapes, or to the definition of shape parameters for dynamic shapes.
-  }];
-
-  let constructor = "::mlir::multivic::createHoistTensorAllocationsPass()";
-  let dependentDialects = ["::mlir::tensor::TensorDialect"];
 }
 
 def TileAndFuseLinalg : Pass<"tile-and-fuse-linalg", "::mlir::func::FuncOp"> {
@@ -132,8 +100,112 @@ def TileAndFuseLinalg : Pass<"tile-and-fuse-linalg", "::mlir::func::FuncOp"> {
   let dependentDialects = ["::mlir::linalg::LinalgDialect"];
 
   let options = [
-    Option<"numCores", "num-cores", "unsigned", "2", "Number of cores to distribute computations to">,
+    Option<"spmSize", "spm-size", "unsigned", "65536", "Size of the data scratchpad memory for tiling decisions">,
+    Option<"reservedSlack", "reserved-slack", "unsigned", "4096", "Reserved slack in the scratchpad memory to account for non-tiled data and control flow overhead">,
+    Option<"numCores", "num-cores", "unsigned", "2", "Number of worker cores to distribute computations to, used for core ID assignment">
   ];
+}
+
+def BubbleUpKernelCalls : Pass<"bubble-up-kernel-calls", "::mlir::func::FuncOp"> {
+  let summary = "Bubble up kernel calls with allocation, address calculation and copy-in";
+  let description = [{
+    Bubbles up kernel calls along with their associated allocation, address calculation, and copy-in operations to the highest possible scope within the function.
+    Allows for parallel execution of kernels by ensuring that all necessary setup operations are performed before the kernel calls.
+  }];
+
+  let constructor = "::mlir::multivic::createBubbleUpKernelCallsPass()";
+}
+
+def DecomposeStridedCopies : Pass<"decompose-strided-copies", "::mlir::func::FuncOp"> {
+  let summary = "Decompose strided memref copies into loops over non-dense dimensions";
+  let description = [{
+    Decomposes memref.copy operations with non-dense (strided) memory layouts into nested loops
+    over the non-dense outer dimensions, with 2D-DMA-compatible copies for the inner contiguous dimensions.
+    This enables hardware 2D DMA to be used efficiently for multi-dimensional tensor copies where
+    outer dimensions (e.g., channels) are not contiguously laid out in memory.
+    
+    For example, a 4D copy [1, 16, 16, 16] with strides [200704, 12544, 112, 1] where channels
+    are non-dense will be decomposed into a loop over channels, with each iteration performing
+    a 2D strided copy that can use hardware 2D DMA.
+  }];
+
+  let constructor = "::mlir::multivic::createDecomposeStridedCopiesPass()";
+  let dependentDialects = ["::mlir::memref::MemRefDialect", "::mlir::scf::SCFDialect", "::mlir::arith::ArithDialect"];
+}
+
+def LinearizeAndUnrollLoops : Pass<"linearize-and-unroll-loops", "::mlir::ModuleOp"> {
+  let summary = "Linearize multi-dimensional loops and unroll them by the number of worker cores.";
+  let description = [{
+    Linearizes multi-dimensional loops into single-dimensional loops and unrolls them
+    by the specified number of worker cores to enable parallel execution across cores.
+  }];  
+
+  let constructor = "::mlir::multivic::createLinearizeAndUnrollLoopsPass()";
+  let options = [
+          Option<"numCores", "num-cores", "unsigned", "2", "Number of cores to distribute computations to">,
+  ];
+}
+
+def CustomBufferization : Pass<"custom-bufferization", "::mlir::ModuleOp"> {
+  let summary = "Apply custom bufferization strategies for multivic.";
+  let description = [{
+    Applies custom bufferization strategies tailored for the multivic architecture,
+    optimizing memory usage and data movement between different memory hierarchies.
+  }];
+
+  let constructor = "::mlir::multivic::createCustomBufferizationPass()";
+}
+
+def SPMBufferReuse : Pass<"spm-buffer-reuse", "::mlir::func::FuncOp"> {
+  let summary = "Reuse scratchpad memory buffers, saves alloc operations and copy operations for constants.";
+  let description = [{
+    Reuses scratchpad memory buffers to minimize the number of allocation operations
+    and copy operations for constant data, improving memory efficiency and performance.
+  }];
+
+  let constructor = "::mlir::multivic::createSPMBufferReusePass()";
+}
+
+def StaticSPMAllocation : Pass<"static-spm-allocation", "::mlir::ModuleOp"> {
+  let summary = "Assign static addresses to scratchpad memory allocations.";
+  let description = [{
+    Analyzes buffer liveness and assigns static addresses to scratchpad memory
+    allocations, replacing dynamic runtime allocation with compile-time computed
+    addresses. Uses a first-fit liveness-based allocator that reuses freed memory
+    regions when buffer lifetimes do not overlap.
+
+    Each alloc_spm operation is annotated with a `static_address` attribute
+    containing the computed global address. All corresponding dealloc_spm
+    operations are erased since memory management becomes fully static.
+
+    The subsequent convert-multivic-to-llvm pass recognizes the `static_address`
+    attribute and emits an inttoptr instead of a runtime allocation call.
+  }];
+
+  let constructor = "::mlir::multivic::createStaticSPMAllocationPass()";
+
+  let options = [
+    ListOption<"dSpmGlobalAddresses", "dspm-global-addresses", "unsigned",
+               "Global addresses of the worker core D-SPMs">,
+    ListOption<"dSpmSizes", "dspm-sizes", "unsigned",
+               "Sizes of the worker core D-SPMs in bytes">,
+    ListOption<"stackSizes", "stack-sizes", "unsigned",
+               "Stack sizes reserved in each worker core D-SPM">,
+    ListOption<"heapOffsets", "heap-offsets", "unsigned",
+               "Heap start offsets within each worker core D-SPM (bytes from D-SPM base)">
+  ];
+}
+
+def SkipBufferInitializations : Pass<"skip-buffer-initializations", "::mlir::func::FuncOp"> {
+  let summary = "Remove buffer initialization operations for debugging.";
+  let description = [{
+    Removes linalg.fill and linalg.map operations that initialize buffers.
+    This is a debugging pass to test if initialization loops are causing performance issues.
+    WARNING: This will leave buffers uninitialized and produce incorrect results!
+  }];
+
+  let constructor = "::mlir::multivic::createSkipBufferInitializationsPass()";
+  let dependentDialects = ["::mlir::linalg::LinalgDialect"];
 }
 
 #endif // MULTIVIC_TRANSFORMS_PASSES_TD

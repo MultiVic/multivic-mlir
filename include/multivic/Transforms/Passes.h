@@ -11,9 +11,12 @@ namespace mlir::multivic
 #define GEN_PASS_DECL
 #include "multivic/Transforms/Passes.h.inc"
 
-std::unique_ptr<Pass> createMarkWorkerCoreComputationsPass();
+std::unique_ptr<Pass> createCustomBufferizationPass();
 std::unique_ptr<Pass> createOutlineWorkerCoreComputationsPass();
+std::unique_ptr<Pass> createLinearizeAndUnrollLoopsPass();
 std::unique_ptr<Pass> createInsertExplicitDataMovementsPass();
+std::unique_ptr<Pass> createSPMBufferReusePass();
+std::unique_ptr<Pass> createStaticSPMAllocationPass();
 std::unique_ptr<Pass> createSplitModulePass();
 
 std::unique_ptr<Pass> createAssignKernelIDsPass();
@@ -21,10 +24,12 @@ std::unique_ptr<Pass> createTileAndFuseLinalgPass();
 std::unique_ptr<Pass> createGenerateKernelWrappersPass();
 std::unique_ptr<Pass> createLowerWorkerCallsToLaunchCommandsPass();
 
-std::unique_ptr<Pass> createRemoveRedundantCopiesPass();
-std::unique_ptr<Pass> createHoistTensorAllocationsPass();
+std::unique_ptr<Pass> createBubbleUpKernelCallsPass();
+std::unique_ptr<Pass> createDecomposeStridedCopiesPass();
 
 std::unique_ptr<Pass> createInsertGem5ProfilingHooksPass();
+
+std::unique_ptr<Pass> createSkipBufferInitializationsPass();
 
 void registerMultivicTransformsPasses();
 

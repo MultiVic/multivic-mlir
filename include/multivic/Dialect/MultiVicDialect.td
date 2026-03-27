@@ -62,4 +62,12 @@ def DeallocSPMOp : MultiVic_Op<"dealloc_spm", [MemoryEffects<[MemFree]>]> {
   let assemblyFormat = "$memref attr-dict `:` type($memref)";
 }
 
+def WaitWorkerOp : MultiVic_Op<"wait_worker"> {
+  let summary = "Waits for a worker core to complete its task";
+  
+  let arguments = (ins I64Attr:$worker_core_id);
+  
+  let assemblyFormat = "attr-dict";
+}
+
 #endif // MULTIVIC_DIALECT_TD

@@ -1,5 +1,7 @@
 #include "memcopy.h"
 #include "dma.h"
+#include "uart.h"
+#include <gem5/m5ops.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -88,61 +90,150 @@ void memrefCopy(int32_t elemSize, UnrankedMemRefType *src, UnrankedMemRefType *d
     for (int i = 0; i < rank; ++i)
         counters[i] = 0;
 
-    while (true)
+    // Precompute stride increments in bytes for outer dimensions
+    int32_t srcStrideBytes[MAX_RANK];
+    int32_t dstStrideBytes[MAX_RANK];
+    for (int i = 0; i < rank; ++i)
     {
-        // 1. Perform Copy on Inner Dimension
-        if (inner_contiguous)
+        srcStrideBytes[i] = srcStrides[i] * elemSize;
+        dstStrideBytes[i] = dstStrides[i] * elemSize;
+    }
+
+    // === 2D DMA Optimization ===
+    // Check if we can use 2D DMA: contiguous inner dimension + uniform outer stride
+    // This applies when all outer dimensions can be "flattened" into a 2D transfer
+    if (rank >= 2 && inner_contiguous)
+    {
+        // Check if all outer dimensions have the same stride pattern
+        // (i.e., they form a contiguous block when viewed as 2D)
+        bool can_use_2d_dma = true;
+
+        // For 2D DMA to work efficiently:
+        // 1. Inner dimension must be contiguous (already checked)
+        // 2. The next-to-inner dimension stride should be consistent
+
+        // Calculate total number of rows (product of all outer dimensions)
+        int32_t total_rows = 1;
+        for (int i = 0; i < rank - 1; i++)
         {
-            memcpy(dstPtr, srcPtr, copy_chunk_size_bytes);
+            total_rows *= srcSizes[i];
         }
-        else
+
+        // For rank 2: direct 2D DMA
+        // For rank > 2: need to check if higher dimensions are "dense"
+        // (i.e., stride[i] == size[i+1] * stride[i+1])
+        // Note: dimensions with size 1 can have arbitrary strides (they don't matter)
+        if (rank > 2)
         {
-            // Inner loop for non-contiguous inner dimension
-            char *s = srcPtr;
-            char *d = dstPtr;
-            int32_t s_stride = srcStrides[rank - 1] * elemSize;
-            int32_t d_stride = dstStrides[rank - 1] * elemSize;
-            for (int32_t i = 0; i < inner_dim_count; ++i)
+            for (int i = 0; i < rank - 2; i++)
             {
-                memcpy(d, s, elemSize);
-                s += s_stride;
-                d += d_stride;
+                // Skip dimensions with size 1 - their strides don't matter
+                if (srcSizes[i] == 1 && dstSizes[i] == 1)
+                    continue;
+
+                // Check if dimension i is densely packed
+                int32_t expected_stride = srcSizes[i + 1] * srcStrides[i + 1];
+                if (srcStrides[i] != expected_stride || dstStrides[i] != dstSizes[i + 1] * dstStrides[i + 1])
+                {
+                    can_use_2d_dma = false;
+                    break;
+                }
             }
         }
 
-        // 2. Increment "Odometer"
-        // Look at dimensions from (rank - 2) down to 0
-        // If rank is 1, this loop is skipped and break immediately.
-        int d = rank - 2;
+        // if (can_use_2d_dma)
+        // {
+        //     // Use 2D DMA: one operation for all rows!
+        //     dma_configure_2d((uint32_t)srcPtr, (uint32_t)dstPtr,
+        //                      copy_chunk_size_bytes,     // row_length (bytes per row)
+        //                      total_rows,                // num_rows
+        //                      srcStrideBytes[rank - 2],  // src_stride (stride to next row)
+        //                      dstStrideBytes[rank - 2]); // dst_stride
+        //     dma_start();
+        //     dma_wait_for_status(dmaStatusDone);
+        //     return;
+        // }
+    }
 
-        while (d >= 0)
+    // === Fallback: General N-dimensional case ===
+    // Optimized N-dimensional case
+    if (rank >= 2)
+    {
+        // Common case: only the next-to-inner dimension increments (no carry)
+        // Precompute backtrack amounts for faster carry-over
+        int32_t srcBacktrack[MAX_RANK];
+        int32_t dstBacktrack[MAX_RANK];
+        for (int i = 0; i < rank - 1; ++i)
         {
-            counters[d]++;
+            srcBacktrack[i] = srcSizes[i] * srcStrideBytes[i];
+            dstBacktrack[i] = dstSizes[i] * dstStrideBytes[i];
+        }
 
-            // Apply strides for this dimension increment
-            srcPtr += srcStrides[d] * elemSize;
-            dstPtr += dstStrides[d] * elemSize;
-
-            if (counters[d] < srcSizes[d])
+        while (true)
+        {
+            // 1. Perform Copy on Inner Dimension
+            if (inner_contiguous)
             {
-                // No carry over, continue outer loop
-                break;
+                memcpy(dstPtr, srcPtr, copy_chunk_size_bytes);
             }
             else
             {
-                // Carry over: Reset this dimension and bubble up
+                // Inner loop for non-contiguous inner dimension
+                char *s = srcPtr;
+                char *d = dstPtr;
+                int32_t s_stride = srcStrideBytes[rank - 1];
+                int32_t d_stride = dstStrideBytes[rank - 1];
+                for (int32_t i = 0; i < inner_dim_count; ++i)
+                {
+                    memcpy(d, s, elemSize);
+                    s += s_stride;
+                    d += d_stride;
+                }
+            }
+
+            // 2. Optimized Odometer Increment
+            // Start from next-to-inner dimension
+            int d = rank - 2;
+
+            // Fast path: increment without carry (common case)
+            counters[d]++;
+            srcPtr += srcStrideBytes[d];
+            dstPtr += dstStrideBytes[d];
+
+            if (counters[d] < srcSizes[d])
+            {
+                // No carry, continue to next iteration
+                continue;
+            }
+
+            // Slow path: carry-over handling
+            // Reset current dimension and propagate carry
+            counters[d] = 0;
+            srcPtr -= srcBacktrack[d];
+            dstPtr -= dstBacktrack[d];
+            d--;
+
+            // Handle remaining carries
+            while (d >= 0)
+            {
+                counters[d]++;
+                srcPtr += srcStrideBytes[d];
+                dstPtr += dstStrideBytes[d];
+
+                if (counters[d] < srcSizes[d])
+                {
+                    break; // No more carries
+                }
+
+                // Carry to next dimension
                 counters[d] = 0;
-
-                // Backtrack pointer to start of this dimension
-                // logic: ptr -= size * stride  (to undo the increments)
-                srcPtr -= srcSizes[d] * srcStrides[d] * elemSize;
-                dstPtr -= dstSizes[d] * dstStrides[d] * elemSize;
-
+                srcPtr -= srcBacktrack[d];
+                dstPtr -= dstBacktrack[d];
                 d--;
             }
-        }
 
-        if (d < 0)
-            break; // Finished all dimensions
+            if (d < 0)
+                break; // Finished all dimensions
+        }
     }
 }

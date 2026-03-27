@@ -2,6 +2,7 @@
 
 // #include "mlir/Conversion/LLVMCommon/LoweringOptions.h"
 #include "mlir/Conversion/Passes.h"
+#include "mlir/IR/OperationSupport.h"
 #include "mlir/Pass/PassManager.h"
 #include "mlir/Pass/PassRegistry.h"
 #include "mlir/Transforms/Passes.h"
@@ -31,29 +32,69 @@ void MLIRPipelines::applyMLIRPipelineWithSplit(mlir::OwningOpRef<mlir::ModuleOp>
     {
         std::string irSubdir = intermediateIRDir + "/initial";
         writeMLIRModuleToFile(*module, irSubdir, "input.mlir");
+        mlir::OpPrintingFlags flags;
+        flags.elideLargeElementsAttrs(16);
         pm.enableIRPrintingToFileTree(
-            nullptr, [](mlir::Pass *pass, mlir::Operation *op) { return true; }, true, true, false, irSubdir);
+            nullptr, [](mlir::Pass *pass, mlir::Operation *op) { return true; }, true, true, false, irSubdir, flags);
+    }
+
+    std::string tileAndFusePass =
+        "tile-and-fuse-linalg{spm-size=" +
+        std::to_string(hwConfig.workerDSpmSizes[0] - hwConfig.workerStackSizes[0] - hwConfig.workerDSpmHeapOffsets[0]) +
+        " num-cores=" + std::to_string(hwConfig.workerCoreCount) + "}";
+
+    // Build static-spm-allocation pass options from hardware config
+    std::string staticSpmPass = "static-spm-allocation{";
+    {
+        std::string globalAddrs = "dspm-global-addresses=";
+        std::string spmSizes = "dspm-sizes=";
+        std::string stacks = "stack-sizes=";
+        std::string heapOffs = "heap-offsets=";
+        for (size_t i = 0; i < hwConfig.workerCoreCount; ++i)
+        {
+            std::string sep = (i == 0) ? "" : ",";
+            globalAddrs += sep + std::to_string(hwConfig.workerDSpmGlobalAddresses[i]);
+            spmSizes += sep + std::to_string(hwConfig.workerDSpmSizes[i]);
+            stacks += sep + std::to_string(hwConfig.workerStackSizes[i]);
+            heapOffs += sep + std::to_string(hwConfig.workerDSpmHeapOffsets[i]);
+        }
+        staticSpmPass += globalAddrs + " " + spmSizes + " " + stacks + " " + heapOffs + "}";
     }
 
     std::string pipelineStr =
-        "cse,"
+        "func.func(stablehlo-target-independent-optimization),"
+        "inline,"
+        "func.func(canonicalize,cse),"
         "func.func(stablehlo-legalize-to-linalg),"
-        "func.func(linalg-fuse-elementwise-ops),"
-        "func.func(tile-and-fuse-linalg{num-cores=" +
-        std::to_string(hwConfig.workerCoreCount) +
-        "}),"
-        "outline-worker-core-computations,"
+        "cse,"
         "canonicalize,"
-        "one-shot-bufferize{bufferize-function-boundaries},"
-        "drop-equivalent-buffer-results,"
+        "func.func(" +
+        tileAndFusePass +
+        "),"
+        "cse,"
+        "canonicalize,"
+        "custom-bufferization,"
         "buffer-results-to-out-params{hoist-static-allocs=true}," // Important to run this before the
                                                                   // insert-explicit-data-movements pass (to
                                                                   // insert copies around the out params)
+
+        "outline-worker-core-computations,"
+        "canonicalize,"
+        "linearize-and-unroll-loops{num-cores=" +
+        std::to_string(hwConfig.workerCoreCount) +
+        "},"
+        "canonicalize,"
         "infer-kernel-access-attributes,"
         "insert-explicit-data-movements,"
         "canonicalize,"
-        "remove-redundant-copies,"
+        "func.func(bubble-up-kernel-calls),"
+        "canonicalize,"
+        "func.func(spm-buffer-reuse),"
+        "canonicalize," +
+        staticSpmPass +
+        ","
         "assign-kernel-ids,"
+        // "func.func(decompose-strided-copies),"
         "func.func(expand-strided-metadata),"
         "split-module";
 
@@ -108,8 +149,10 @@ void MLIRPipelines::applyMLIRPipelineWorkerCores(mlir::OwningOpRef<mlir::ModuleO
     {
         std::string irSubdir = intermediateIRDir + "/worker_cores";
         writeMLIRModuleToFile(*module, irSubdir, "input_worker_cores.mlir");
+        mlir::OpPrintingFlags flags;
+        flags.elideLargeElementsAttrs(16);
         pm.enableIRPrintingToFileTree(
-            nullptr, [](mlir::Pass *pass, mlir::Operation *op) { return true; }, true, true, false, irSubdir);
+            nullptr, [](mlir::Pass *pass, mlir::Operation *op) { return true; }, true, true, false, irSubdir, flags);
     }
 
     // Define pipeline passes with strings (mlir-opt Syntax)
@@ -146,15 +189,23 @@ void MLIRPipelines::applyMLIRPipelineWorkerCores(mlir::OwningOpRef<mlir::ModuleO
     llvm::outs() << "Successfully applied MLIR Passes for Worker Cores.\n";
 }
 
-void MLIRPipelines::applyMLIRPipelineManagementCore(mlir::OwningOpRef<mlir::ModuleOp> &module)
+void MLIRPipelines::applyMLIRPipelineManagementCore(mlir::OwningOpRef<mlir::ModuleOp> &module, bool enableWCETInfo,
+                                                    const std::string &scheduleJsonPath)
 {
     mlir::PassManager pm(mlirContextPtr);
     if (enableIntermediateIRFileOutput)
     {
         std::string irSubdir = intermediateIRDir + "/management_core";
+        if (enableWCETInfo)
+        {
+            irSubdir += "_wcet_info";
+        }
+
         writeMLIRModuleToFile(*module, irSubdir, "input_management_core.mlir");
+        mlir::OpPrintingFlags flags;
+        flags.elideLargeElementsAttrs(16);
         pm.enableIRPrintingToFileTree(
-            nullptr, [](mlir::Pass *pass, mlir::Operation *op) { return true; }, true, true, false, irSubdir);
+            nullptr, [](mlir::Pass *pass, mlir::Operation *op) { return true; }, true, true, false, irSubdir, flags);
     }
 
     std::string addrString = "";
@@ -171,23 +222,26 @@ void MLIRPipelines::applyMLIRPipelineManagementCore(mlir::OwningOpRef<mlir::Modu
     }
 
     // Define pipeline passes with strings (mlir-opt Syntax)
-    std::string pipeline = "func.func(convert-linalg-to-affine-loops),"
-                           "lower-affine,"
-                           "convert-scf-to-cf,"
-                           "convert-arith-to-llvm{index-bitwidth=32},"
-                           "convert-math-to-llvm,"
-                           "convert-cf-to-llvm{index-bitwidth=32},"
-                           "convert-multivic-to-llvm{index-bitwidth=32},"
-                           "finalize-memref-to-llvm{index-bitwidth=32},"
-                           "convert-func-to-llvm{index-bitwidth=32},";
+    std::string pipeline = enableWCETInfo ? "export-schedule{output-file=" + scheduleJsonPath + "}," : "";
+
+    pipeline += //"func.func(skip-buffer-initializations),"
+        "func.func(convert-linalg-to-affine-loops),"
+        "lower-affine,"
+        "convert-scf-to-cf,"
+        "convert-arith-to-llvm{index-bitwidth=32},"
+        "convert-math-to-llvm,"
+        "convert-cf-to-llvm{index-bitwidth=32},"
+        "insert-gem5-profiling-hooks,"
+        "convert-multivic-to-llvm{index-bitwidth=32},"
+        "canonicalize,"
+        "cse,"
+        "finalize-memref-to-llvm{index-bitwidth=32},"
+        "convert-func-to-llvm{index-bitwidth=32},";
 
     pipeline += "lower-worker-calls-to-launch-commands{index-bitwidth=32" + addrString + "},";
 
-    pipeline += "insert-gem5-profiling-hooks,"
-                "canonicalize,"
+    pipeline += "canonicalize,"
                 "reconcile-unrealized-casts";
-
-    llvm::outs() << pipeline << "\n";
 
     // Parse pipeline
     if (mlir::failed(mlir::parsePassPipeline(pipeline, pm)))
@@ -224,7 +278,10 @@ void MLIRPipelines::writeMLIRModuleToFile(const mlir::ModuleOp &module, const st
         exit(1);
     }
 
-    module->print(outputFile);
+    // Use OpPrintingFlags to elide large element attributes (weights)
+    mlir::OpPrintingFlags flags;
+    flags.elideLargeElementsAttrs(16);
+    module->print(outputFile, flags);
 }
 
 void MLIRPipelines::applyMLIRPipelineSingleCore(mlir::OwningOpRef<mlir::ModuleOp> &module)
@@ -234,26 +291,36 @@ void MLIRPipelines::applyMLIRPipelineSingleCore(mlir::OwningOpRef<mlir::ModuleOp
     {
         std::string irSubdir = intermediateIRDir + "/single_core";
         writeMLIRModuleToFile(*module, irSubdir, "input.mlir");
+        mlir::OpPrintingFlags flags;
+        flags.elideLargeElementsAttrs(16);
         pm.enableIRPrintingToFileTree(
-            nullptr, [](mlir::Pass *pass, mlir::Operation *op) { return true; }, true, true, false, irSubdir);
+            nullptr, [](mlir::Pass *pass, mlir::Operation *op) { return true; }, true, true, false, irSubdir, flags);
     }
 
     // Define pipeline passes with strings (mlir-opt Syntax)
-    std::string pipeline = "cse,"
+    std::string pipeline = "func.func(stablehlo-target-independent-optimization),"
+                           "inline,"
+                           "cse,canonicalize,"
                            "func.func(stablehlo-legalize-to-linalg),"
-                           "func.func(linalg-fuse-elementwise-ops),"
+                           "cse,canonicalize,"
                            "one-shot-bufferize{bufferize-function-boundaries},"
                            "buffer-results-to-out-params{hoist-static-allocs=true},"
+                           "cse,canonicalize,"
+                           //"func.func(skip-buffer-initializations),"
                            "func.func(convert-linalg-to-affine-loops),"
                            "expand-strided-metadata,"
+                           "cse,canonicalize,"
                            "lower-affine,"
+                           "cse,canonicalize,"
                            "convert-scf-to-cf,"
+                           "cse,canonicalize,"
                            "convert-arith-to-llvm{index-bitwidth=32},"
-                           "convert-math-to-llvm{index-bitwidth=32},"
-                           "convert-cf-to-llvm,"
+                           "convert-math-to-llvm,"
+                           "convert-cf-to-llvm{index-bitwidth=32},"
                            "finalize-memref-to-llvm{index-bitwidth=32},"
+                           "cse,canonicalize,"
                            "convert-func-to-llvm{index-bitwidth=32},"
-                           "canonicalize,"
+                           "cse,canonicalize,"
                            "reconcile-unrealized-casts";
 
     // Parse pipeline
