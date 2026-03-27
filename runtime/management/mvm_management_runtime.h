@@ -17,5 +17,7 @@ void allocate_buffer(void **buffer, size_t *shape, size_t num_dims, size_t eleme
 // Include other management core runtime components
 #include "launch_kernel.h"
 #include "memcopy.h"
+#include "memset.h"
 #include "mm_allocation.h"
+#include "profiling.h"
 #include "spm_allocation.h"
