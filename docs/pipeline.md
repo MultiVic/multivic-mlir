@@ -3,25 +3,30 @@ This document provides an overview of the MLIR compiler pipeline, detailing the 
 
 The compilation for the MultiVic hardware platform constist of multiple parts. The first part runs on the complete model, and split the model into kernels which are executed on the worker cores and code which is executed on the management core. The management core orchestrates the execution of the kernels on the worker cores, and handles data movement. After the model is split into a worker module and a management module, both modules are compiled with a dedicated pipeline.
 
+Clean-Up passes like canonicalize or cse are not listed here, but are used throughout the pipeline to clean up the IR and enable further optimizations.
+
 ## Initial Pipeline
 Input: StableHLO model, Output: Management and Worker Modules as linalg on memref
-- [**cse**](https://mlir.llvm.org/docs/Passes/#-cse): Common Subexpression Elimination to remove redundant computations.
+- [**stablehlo-target-independent-optimization**](https://openxla.org/stablehlo/generated/stablehlo_optimization_passes)
+- [**inline**](https://mlir.llvm.org/docs/Passes/#-inline): Inline function calls to simplify the IR and enable further optimizations. For example ReLU activations are often called as separate functions, which get inlined to enable fusion with the preceding matmul.
 - [**stablehlo-legalize-to-linalg**](https://openxla.org/stablehlo/generated/stablehlo_linalg_passes): Lower StableHLO operations to Linalg dialect.
-- [**tile-and-fuse-linalg**](passes/tile-and-fuse-linalg.md): Tile and fuse on linalg on tensor level. Creates linalg ops offloadable to multiple worker cores. Operations are annotated with worker core ids. 
-- [**outline-worker-core-computations**](passes/outline-worker-core-computations.md): Extract marked computations into separate functions.
-- [**canonicalize**](https://mlir.llvm.org/docs/Passes/#-canonicalize): Perform canonicalization to simplify and optimize the IR.
-- [**one-shot-bufferize**](https://mlir.llvm.org/docs/Passes/#-one-shot-bufferize): Convert tensor operations to memory reference operations. Also bufferize function arguments.
-- [**drop-equivalent-buffer-results**](https://mlir.llvm.org/docs/Passes/#-drop-equivalent-buffer-results): Identifies if functions operate in-place on an argument and return the same buffer as a result. In this case the result is dropped and the argument is used as output parameter.
+- [**tile-and-fuse-linalg**](passes/tile-and-fuse-linalg.md): Tile and fuse on linalg on tensor level. Creates linalg ops offloadable to multiple worker cores.
+- [**custom-bufferization**](passes/custom-bufferization.md): One-shot bufferization with custom settings. Bufferizes the tensors to memrefs
 - [**buffer-results-to-out-params**](https://mlir.llvm.org/docs/Passes/#-drop-equivalent-buffer-results): Transform functions to use output parameters instead of returning results.
+- [**outline-worker-core-computations**](passes/outline-worker-core-computations.md): Extract marked computations into separate functions.
+- [**linearize-and-unroll-loops**](passes/linearize-and-unroll-loops.md): Linearize the loops over tiles and unroll them fully.
 - [**infer-kernel-access-attributes**](passes/infer-kernel-access-attributes.md): Analyze kernel functions and annotate their arguments with access attributes (read, write, read_write), based on their usage within the kernel.
 - [**insert-explicit-data-movements**](passes/insert-explicit-data-movements.md): Insert allocation, copy and deallocation operations for data movement between management and worker cores, for all kernel function arguments.
 - [**bubble-up-kernel-calls**](passes/bubble-up-kernel-calls.md): Move kernel function calls together with their cast, alloc and copy-in operations as far up as possible. This increases parallelism.
+- [**spm-buffer-reuse**](passes/spm-buffer-reuse.md): Analyze the liveness of buffers allocated in the scratchpad memory (SPM) and reuse them when possible to reduce the total SPM usage. Also analyze the possibility of removing copy operations if the same data is reused.
+- [**static-spm-allocation**](passes/static-spm-allocation.md): For buffers allocated in the scratchpad memory (SPM) with a static size, annotate static address to the spm_alloc operations. Can later be replaced with address constant instead of dynamic allocation.
 - [**assign-kernel-ids**](passes/assign-kernel-ids.md): Assign unique identifiers to each kernel function. Annotate the function and all its call sites with `multivic.kernel_id` attribute.
 - [**expand-strided-metadata**](https://mlir.llvm.org/docs/Passes/#-expand-strided-metadata): Expand strided metadata for memref types. Necessary because kernel functions work with dynamic shapes.
 - [**split-module**](passes/split-module.md): Split the module into a management core module and a worker core module. All kernel functions are moved to the worker core module. Everything else is put into the management core module.
 
 ## Management Core Pipeline
 Input: Management Module as linalg on memref, Output: Management Module in llvm dialect
+- [**export-schedule**](passes/export-schedule.md):(*optional*) Export the execution DAG into a JSON file.
 - [**convert-linalg-to-affine-loops**](https://mlir.llvm.org/docs/Passes/#-convert-linalg-to-affine-loops): Lower Linalg operations to Affine dialect using loops.
 - [**lower-affine**](https://mlir.llvm.org/docs/Passes/#-lower-affine): Lower Affine dialect operations to arith and scf dialects.
 - [**convert-scf-to-cf**](https://mlir.llvm.org/docs/Passes/#-convert-scf-to-cf): Convert structured control flow (scf) operations to control flow (cf) operations.
@@ -39,7 +44,6 @@ Profile Hooking:
 - [**insert-gem5-profiling-hooks**](passes/insert-gem5-profiling-hooks.md): 
 
 Final Cleanup Passes:
-- [**canonicalize**](https://mlir.llvm.org/docs/Passes/#-canonicalize)
 - [**reconcile-unrealized-casts**](https://mlir.llvm.org/docs/Passes/#-reconcile-unrealized-casts): Simplify and eliminate unrealized conversion casts
 
 ## Worker Core Pipeline
@@ -59,6 +63,5 @@ Lowering to LLVM dialect:
 - [**generate-kernel-wrappers**](passes/generate-kernel-wrappers.md): Generate wrapper functions for each kernel function to handle argument unpacking. Also generates the kernel_table to look up kernel wrappers by their assigned kernel IDs.
 
 Final Cleanup Passes:
-- [**canonicalize**](https://mlir.llvm.org/docs/Passes/#-canonicalize)
 - [**reconcile-unrealized-casts**](https://mlir.llvm.org/docs/Passes/#-reconcile-unrealized-casts): Simplify and eliminate unrealized conversion casts
 
