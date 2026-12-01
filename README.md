@@ -1,5 +1,12 @@
-
 # MultiVic-MLIR
+
+> [!NOTE]
+> This is the release of the MultiVic MLIR compiler, in the version used in the IEEE MCSOC 2026 publication "Compilation of Neural Networks for Time-Predictable Multicore Processors with Local Memories".
+> The compiler is being further developed in the background. A full open-source releas is planned for the future.
+ 
+> [!NOTE]
+> If you have any questions, please open an issue.
+
 ## Build
 ```bash
 git clone --recurse-submodules git@essgitlab.fzi.de:ecs/ai-accelerators/vicuna/multivic-mlir.git
